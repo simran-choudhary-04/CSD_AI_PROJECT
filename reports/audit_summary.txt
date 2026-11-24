@@ -1,0 +1,87 @@
+======================================================================
+           AUDIT SUMMARY: ULTRASOUND SCAR MASKS
+======================================================================
+Total masks audited: 501
+Self-test verification: 501/501 match identical processed masks.
+
+1. DISTINCT SIZES (raw_h, raw_w): 76 distinct resolutions found.
+   Top 10 resolutions by frequency:
+     - 474x 478 :  41 images ( 8.18%)
+     - 508x 667 :  39 images ( 7.78%)
+     - 402x 546 :  38 images ( 7.58%)
+     - 590x 437 :  26 images ( 5.19%)
+     - 549x 729 :  19 images ( 3.79%)
+     - 516x 683 :  18 images ( 3.59%)
+     - 565x 761 :  18 images ( 3.59%)
+     - 402x 549 :  15 images ( 2.99%)
+     - 360x 455 :  15 images ( 2.99%)
+     - 453x 480 :  14 images ( 2.79%)
+
+2. ANOMALIES & INTEGRITY:
+   - Masks with values other than {0, 1}: 0
+       * All masks contain strictly {0, 1} pixel values.
+   - Empty masks (scar_area_px == 0): 0
+       * No empty masks found.
+   - Missing processed files: 0
+       * All 256x256 processed mask files exist.
+
+3. SCAR PIXEL LOSS FROM CROP:
+   - Masks losing scar pixels to crop: 22 / 501
+   - 10 worst affected masks:
+       Stem           Raw Area  Lost Top  Lost Bottom  Total Lost   % Lost
+       --------------------------------------------------------------
+       680                 282         0          282         282  100.00%
+       620                 217         0          217         217  100.00%
+       129                 422         0          421         421   99.76%
+       839                2145         0         1535        1535   71.56%
+       838                2143         0         1525        1525   71.16%
+       730                1099         0          712         712   64.79%
+       393                4710         0         3023        3023   64.18%
+       449                5147         0         2642        2642   51.33%
+       657                 953         0          437         437   45.86%
+       690                 591         0          170         170   28.76%
+
+4. SAFETY MARGIN (safety_margin_px):
+   - Minimum:           -47 px
+   - 5th Percentile:    5.0 px
+   - Median:            84.0 px
+
+5. MULTI-COMPONENT RAW MASKS (2+ components, connectivity=8):
+   - Images with 2+ components: 6 / 501
+   - First 10 multi-component images with component areas:
+       * 1083 (2 components): [1608, 1]
+       * 504 (2 components): [1638, 1]
+       * 620 (2 components): [216, 1]
+       * 663 (2 components): [1090, 1]
+       * 770 (2 components): [531, 1]
+       * 788 (2 components): [3095, 1]
+
+6. COMPONENT COUNT CHANGES (raw vs processed):
+   - Images where component count changed: 11 / 501
+   - Listing of changed images:
+       Stem           Raw Comps  Proc Comps  Change
+       ---------------------------------------------
+       1083                   2           1  -1
+       129                    1           0  -1
+       203                    1           2  +1
+       246                    1           2  +1
+       431                    1           2  +1
+       494                    1           2  +1
+       615                    1           2  +1
+       620                    2           0  -2
+       663                    2           1  -1
+       680                    1           0  -1
+       770                    2           1  -1
+
+7. STATISTICAL DISTRIBUTIONS (min, p5, median, max):
+   - scar_area_fraction_of_image:
+       * Min:    0.000346 (0.0346%)
+       * p5:     0.001261 (0.1261%)
+       * Median: 0.003760 (0.3760%)
+       * Max:    0.056781 (5.6781%)
+   - smallest_component_area_raw (in pixels):
+       * Min:    1.0
+       * p5:     329.0
+       * Median: 1166.0
+       * Max:    13235.0
+======================================================================

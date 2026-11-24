@@ -1,0 +1,35 @@
+===========================================================================
+     PREPROCESS V2 SUMMARY REPORT (LETTERBOX SIZE 384x384)
+===========================================================================
+1. Total pairs processed: 501
+2. Empty processed masks count: 0
+   * PASS: Zero empty processed masks.
+3. Component count changes (n_comp_raw != n_comp_proc): 1
+   Listing of changed samples (stem: raw -> proc):
+     - 1295     : raw=1 -> proc=2 (+1)
+4. Images touching border on raw mask: 3
+     - 393      : bottom
+     - 620      : bottom
+     - 680      : bottom
+5. Round-trip Dice Statistics (raw vs round-trip from processed):
+   - Mean Dice:           0.979727 (97.97%)
+   - Min Dice:            0.934483 (93.45%)
+   - 5th Percentile Dice: 0.959184 (95.92%)
+6. Top 10 Worst Round-trip Dice Stems:
+   Stem       Dice       IoU        Raw Area   Proc Area  Area Ratio
+   --------------------------------------------------------------
+   1175       0.9345     0.8770     303        139        0.9275
+   1143       0.9422     0.8907     305        146        0.9678
+   245        0.9423     0.8909     106        47         0.9701
+   898        0.9436     0.8932     427        206        0.9718
+   57         0.9463     0.8981     508        170        1.0097
+   1087       0.9465     0.8985     187        68         0.9850
+   770        0.9474     0.9000     532        177        1.0057
+   1032       0.9488     0.9027     217        37         0.9576
+   1128       0.9500     0.9048     272        128        0.9514
+   775        0.9502     0.9052     632        195        0.9761
+7. Area Ratio Statistics [proc_area / (clean_raw_area * scale^2)]:
+   - Min Area Ratio:      0.927460
+   - Median Area Ratio:   0.998470
+   - Max Area Ratio:      1.051220
+===========================================================================

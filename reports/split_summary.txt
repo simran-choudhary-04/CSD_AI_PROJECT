@@ -1,0 +1,90 @@
+===========================================================================
+     LEAKAGE-FREE STRATIFIED GROUP SPLITTING PIPELINE
+===========================================================================
+
+STEP A: GROUPING & HASH SENSITIVITY
+---------------------------------------------------------------------------
+Loaded 501 processed images from data\processed\images
+1. Self-Test Result (Hamming <= 10):
+   - Near-duplicate pairs:        64 (Expected: 64)
+   - Multi-image cluster count:   33 (Expected: 33)
+   * Self-test assertion PASSED: exact match with leakage audit.
+
+2. Sensitivity Table for Grouping Settings:
+   Setting                Groups     Multi-groups    Largest Group    Images in Multi   
+   ---------------------------------------------------------------------------
+   <=10 only              455        33              5                79                
+   <=10 + local <=16      450        35              5                86                
+   <=10 + local <=20      443        41              5                99                
+   <=10 + local <=24      433        40              12               108               
+
+Selected Setting for Final Split: '<=10 + local <=20'
+Total Groups: 443 | Multi-image Groups: 41
+
+STEP B: STRATIFIED GROUP SPLITTING
+---------------------------------------------------------------------------
+4. Stratification Tercile Cut Points (scar_area_proc / 65536):
+   - Min:         0.000275
+   - Cut 1 (p33): 0.002162
+   - Cut 2 (p67): 0.004537
+   - Max:         0.053833
+   Tercile Distribution across all 501 images:
+     * small  : 167 images
+     * medium : 167 images
+     * large  : 167 images
+
+5. Test Set Holdout (StratifiedGroupKFold, n_splits=6, seed=42):
+   - Test set size:      83 images (73 groups)
+   - Remaining train/val: 418 images (370 groups)
+
+Saved split JSON to: data\splits\split_v1.json
+Saved splits CSV to: data\splits\splits.csv
+
+STEP C: VERIFICATION & AUDIT
+---------------------------------------------------------------------------
+8. Invariant Assertions:
+   * PASS: Group-disjointness within all folds (train ∩ val ∩ test = ∅ for groups).
+   * PASS: Test set stem-disjointness from all train and val folds.
+   * PASS: Every non-test image appears in val exactly once across the 5 folds.
+
+9. Split Partition Statistics:
+   Test    :  83 imgs,  73 groups | Terciles (S/M/L): 27/28/28 | Border: 1 | Top-6 sizes: [474x478:5, 508x667:3, 402x546:8, 590x437:5, 549x729:5, 516x683:4]
+   Val F1  :  84 imgs,  73 groups | Terciles (S/M/L): 28/28/28 | Border: 0 | Top-6 sizes: [474x478:2, 508x667:11, 402x546:7, 590x437:3, 549x729:6, 516x683:2]
+   Val F2  :  84 imgs,  77 groups | Terciles (S/M/L): 28/28/28 | Border: 1 | Top-6 sizes: [474x478:8, 508x667:7, 402x546:6, 590x437:7, 549x729:5, 516x683:2]
+   Val F3  :  83 imgs,  72 groups | Terciles (S/M/L): 28/28/27 | Border: 0 | Top-6 sizes: [474x478:10, 508x667:8, 402x546:5, 590x437:6, 549x729:0, 516x683:6]
+   Val F4  :  83 imgs,  73 groups | Terciles (S/M/L): 28/27/28 | Border: 0 | Top-6 sizes: [474x478:5, 508x667:4, 402x546:8, 590x437:5, 549x729:3, 516x683:1]
+   Val F5  :  84 imgs,  75 groups | Terciles (S/M/L): 28/28/28 | Border: 1 | Top-6 sizes: [474x478:11, 508x667:6, 402x546:4, 590x437:0, 549x729:0, 516x683:3]
+   Train F1: 334 imgs, 297 groups | Terciles (S/M/L): 112/111/111 | Border: 2 | Top-6 sizes: [474x478:34, 508x667:25, 402x546:23, 590x437:18, 549x729:8, 516x683:12]
+   Train F2: 334 imgs, 293 groups | Terciles (S/M/L): 112/111/111 | Border: 1 | Top-6 sizes: [474x478:28, 508x667:29, 402x546:24, 590x437:14, 549x729:9, 516x683:12]
+   Train F3: 335 imgs, 298 groups | Terciles (S/M/L): 112/111/112 | Border: 2 | Top-6 sizes: [474x478:26, 508x667:28, 402x546:25, 590x437:15, 549x729:14, 516x683:8]
+   Train F4: 335 imgs, 297 groups | Terciles (S/M/L): 112/112/111 | Border: 2 | Top-6 sizes: [474x478:31, 508x667:32, 402x546:22, 590x437:16, 549x729:11, 516x683:13]
+   Train F5: 334 imgs, 295 groups | Terciles (S/M/L): 112/111/111 | Border: 1 | Top-6 sizes: [474x478:25, 508x667:30, 402x546:26, 590x437:21, 549x729:14, 516x683:11]
+
+10. Leakage Verification Across Splits:
+   --- Near-duplicate Leakage for Hamming <= 10 ---
+     Fold 1: train/val =  0 | train/test =  0 | val/test =  0
+     Fold 2: train/val =  0 | train/test =  0 | val/test =  0
+     Fold 3: train/val =  0 | train/test =  0 | val/test =  0
+     Fold 4: train/val =  0 | train/test =  0 | val/test =  0
+     Fold 5: train/val =  0 | train/test =  0 | val/test =  0
+     * Verified: ZERO near-duplicate pairs (Hamming <= 10) cross any split boundary!
+   --- Near-duplicate Leakage for Hamming <= 16 ---
+     Fold 1: train/val =  0 | train/test =  0 | val/test =  0
+     Fold 2: train/val =  0 | train/test =  0 | val/test =  0
+     Fold 3: train/val =  0 | train/test =  0 | val/test =  0
+     Fold 4: train/val =  0 | train/test =  0 | val/test =  0
+     Fold 5: train/val =  0 | train/test =  0 | val/test =  0
+     * Informational (Hamming <= 16): Near-zero or zero pairs observed.
+
+11. Placement of Border-Touching Stems (393, 620, 680):
+   Stem 393  (Group 130): in_test=0     | Folds 1..5 roles: ['train', 'val', 'train', 'train', 'train']
+   Stem 620  (Group 216): in_test=0     | Folds 1..5 roles: ['train', 'train', 'train', 'train', 'val']
+   Stem 680  (Group 239): in_test=1     | Folds 1..5 roles: ['test', 'test', 'test', 'test', 'test']
+
+===========================================================================
+SUMMARY:
+Split generation completed successfully.
+JSON: data\splits\split_v1.json
+CSV : data\splits\splits.csv
+Text: reports\split_summary.txt
+===========================================================================

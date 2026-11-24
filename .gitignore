@@ -7,3 +7,4 @@ venv/
 *.pt
 *.h5
 .DS_Store
+runs/

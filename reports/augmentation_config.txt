@@ -1,0 +1,48 @@
+AUGMENTATION PIPELINE CONFIGURATION (src/dataset.py)
+===================================================
+
+The training augmentation pipeline is constructed via Albumentations (version 2.0.8) in CSDDataset._build_transforms().
+For validation and test datasets, or when augment=False, only Normalize is applied.
+
+1. Transform: Affine (ShiftScaleRotate)
+   - Probability: p = 0.7
+   - Scale range: (0.9, 1.1) (uniform in x and y)
+   - Translation percent: (-0.05, 0.05) (shift up to 5% in x and y)
+   - Rotation range: (-10.0, 10.0) degrees
+   - Border mode: cv2.BORDER_CONSTANT (0)
+   - Image fill value: 0.0 (fill=0)
+   - Mask fill value: 0.0 (fill_mask=0)
+   - Image interpolation: cv2.INTER_LINEAR (1)
+   - Mask interpolation: cv2.INTER_NEAREST (0)
+   - Post-transform thresholding: Mask is explicitly cast via `(trans_mask >= 0.5).astype(np.uint8)` to strictly preserve binary {0, 1} values.
+
+2. Transform: RandomBrightnessContrast
+   - Probability: p = 0.5
+   - Brightness limit: (-0.2, 0.2)
+   - Contrast limit: (-0.2, 0.2)
+   - Brightness by max: True
+   - Applies only to image channels.
+
+3. Transform: RandomGamma
+   - Probability: p = 0.3
+   - Gamma limit: (80.0, 120.0) (corresponding to gamma factor 0.8 to 1.2)
+   - Applies only to image channels.
+
+4. Transform: GaussNoise
+   - Probability: p = 0.3
+   - Mean range: (0.0, 0.0)
+   - Std range: (0.2, 0.44)
+   - Per channel: True
+   - Applies only to image channels.
+
+5. Transform: HorizontalFlip
+   - Probability: p = hflip_p (dynamic argument, default 0.0; active only when hflip_p > 0.0)
+   - Applies symmetrically to both image and mask.
+
+6. Transform: Normalize
+   - Probability: p = 1.0 (applied to train, val, and test)
+   - Normalization standard: ImageNet statistics
+   - Mean: (0.485, 0.456, 0.406)
+   - Standard Deviation: (0.229, 0.224, 0.225)
+   - Max pixel value: 255.0
+   - Output image tensor converted to float32 (3 x S x S). Mask converted to float32 (1 x S x S) with values {0.0, 1.0}.
