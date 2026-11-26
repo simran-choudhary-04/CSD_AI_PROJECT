@@ -11,7 +11,12 @@ Features:
 - Strict test-split isolation assertion (never loads test stems).
 - Early stopping with patience (default 15).
 - Checkpointing: best.pt (highest val mean Dice) and last.pt.
-- Post-training evaluation: generates val_preds_best.csv and val_overlay_best.png.
+- Resume-safe: last.pt stores epoch, model, optimizer, scheduler, scaler,
+  best_val_dice, best_epoch, patience_counter, and complete RNG states.
+- Traceability: config.json records git commit hash, src/ cleanliness, sha256 of
+  train.py and dataset.py, versions, and resume event timestamps.
+- Console output mirrored to runs/{run_name}/train.log.
+- RUN_COMPLETE.json written on completion with final/best epoch, best Dice, and best.pt sha256.
 """
 
 import os
@@ -23,6 +28,8 @@ import time
 import json
 import csv
 import random
+import hashlib
+import subprocess
 import argparse
 from datetime import datetime
 import numpy as np
@@ -40,8 +47,62 @@ from src.dataset import CSDDataset
 
 
 # =============================================================================
-# REPRODUCIBILITY & SEEDING
+# TEE LOGGER FOR CONSOLE & train.log
 # =============================================================================
+
+class TeeLogger:
+    """Tee logger mirroring stream writes to a file in append mode."""
+    def __init__(self, filepath: str, stream):
+        self.file = open(filepath, "a", encoding="utf-8")
+        self.stream = stream
+
+    def write(self, data):
+        self.stream.write(data)
+        self.stream.flush()
+        self.file.write(data)
+        self.file.flush()
+
+    def flush(self):
+        self.stream.flush()
+        self.file.flush()
+
+    def close(self):
+        if not self.file.closed:
+            self.file.close()
+
+
+# =============================================================================
+# TRACEABILITY & REPRODUCIBILITY UTILITIES
+# =============================================================================
+
+def compute_file_sha256(filepath: str) -> str:
+    """Compute sha256 of a file."""
+    if not os.path.exists(filepath):
+        return "not_found"
+    h = hashlib.sha256()
+    with open(filepath, "rb") as f:
+        while chunk := f.read(65536):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def get_git_commit() -> str:
+    """Get current git commit HEAD hash."""
+    try:
+        res = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
+        return res.stdout.strip()
+    except Exception:
+        return "unknown"
+
+
+def has_src_uncommitted_changes() -> bool:
+    """Check if src/ directory has uncommitted or untracked changes."""
+    try:
+        res = subprocess.run(["git", "status", "--porcelain", "src"], capture_output=True, text=True, check=True)
+        return len(res.stdout.strip()) > 0
+    except Exception:
+        return True
+
 
 def seed_everything(seed: int = 42):
     """Seed Python, NumPy, PyTorch, and CUDA for deterministic execution."""
@@ -211,7 +272,13 @@ def parse_args():
     parser.add_argument("--patience", type=int, default=15, help="Early stopping patience (epochs)")
     parser.add_argument("--resume", action="store_true", help="Resume training from runs/{run_name}/last.pt if present")
     parser.add_argument("--num_workers", type=int, default=None, help="DataLoader num_workers (default: 0 if subset else 2)")
-    return parser.parse_args()
+    parser.add_argument("--final", action="store_true", help="Refuse to start if src/ has uncommitted changes or if --resume is given")
+    parser.add_argument("--stop_after_epoch", type=int, default=None, help="Stop after this epoch (for testing resumption)")
+    parser.add_argument("--grad_accum", type=int, default=1, help="Number of gradient accumulation steps (>= 1)")
+    args = parser.parse_args()
+    if args.grad_accum < 1:
+        parser.error("--grad_accum must be >= 1")
+    return args
 
 
 def main():
@@ -226,34 +293,68 @@ def main():
     run_dir = os.path.join("runs", args.run_name)
     os.makedirs(run_dir, exist_ok=True)
 
-    # Set seeds
+    # Initialize Tee Logger to duplicate stdout & stderr into runs/{run_name}/train.log
+    log_file_path = os.path.join(run_dir, "train.log")
+    tee_out = TeeLogger(log_file_path, sys.stdout)
+    tee_err = TeeLogger(log_file_path, sys.stderr)
+    sys.stdout = tee_out
+    sys.stderr = tee_err
+
+    # Check git status for src/
+    src_dirty = has_src_uncommitted_changes()
+
+    # --final validation
+    if args.final:
+        if args.resume:
+            print("ERROR: --final cannot be used with --resume.", file=sys.stderr)
+            sys.exit(1)
+        if src_dirty:
+            print("ERROR: --final requires a clean git status in src/ (uncommitted changes detected).", file=sys.stderr)
+            sys.exit(1)
+
+    # Set initial seeds
     seed_everything(args.seed)
 
     # Device configuration
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    # Save run configuration
-    config_dict = {
-        "args": vars(args),
-        "seed": args.seed,
-        "versions": {
-            "python": sys.version,
-            "torch": torch.__version__,
-            "torchvision": torchvision.__version__,
-            "albumentations": albumentations.__version__,
-            "segmentation_models_pytorch": smp.__version__,
-            "numpy": np.__version__,
-            "opencv": cv2.__version__
-        },
-        "gpu": {
-            "cuda_available": torch.cuda.is_available(),
-            "device_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
-            "device_count": torch.cuda.device_count() if torch.cuda.is_available() else 0
-        },
-        "start_time": datetime.now().isoformat()
-    }
-    with open(os.path.join(run_dir, "config.json"), "w", encoding="utf-8") as f:
-        json.dump(config_dict, f, indent=2)
+    # Config file path
+    config_path = os.path.join(run_dir, "config.json")
+    config_dict = None
+
+    if args.resume and os.path.exists(config_path):
+        with open(config_path, "r", encoding="utf-8") as f:
+            config_dict = json.load(f)
+    else:
+        config_dict = {
+            "args": vars(args),
+            "grad_accum": args.grad_accum,
+            "effective_batch_size": args.batch * args.grad_accum,
+            "seed": args.seed,
+            "final": bool(args.final),
+            "git_commit": get_git_commit(),
+            "src_uncommitted_changes": src_dirty,
+            "train_py_sha256": compute_file_sha256("src/train.py"),
+            "dataset_py_sha256": compute_file_sha256("src/dataset.py"),
+            "library_versions": {
+                "python": sys.version,
+                "torch": torch.__version__,
+                "torchvision": torchvision.__version__,
+                "albumentations": albumentations.__version__,
+                "segmentation_models_pytorch": smp.__version__,
+                "numpy": np.__version__,
+                "opencv": cv2.__version__
+            },
+            "gpu": {
+                "cuda_available": torch.cuda.is_available(),
+                "device_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
+                "device_count": torch.cuda.device_count() if torch.cuda.is_available() else 0
+            },
+            "start_time": datetime.now().isoformat(),
+            "resume_events": []
+        }
+        with open(config_path, "w", encoding="utf-8") as f:
+            json.dump(config_dict, f, indent=2)
 
     # =========================================================================
     # DATASET PREPARATION & SAFETY ASSERTIONS
@@ -304,14 +405,13 @@ def main():
     assert not test_stems.intersection(set(val_ds.stems)), "Test set stems leaked into val_ds!"
 
     # DataLoaders
-    # Default to 0 for subset; otherwise args.num_workers (or 2)
     if args.num_workers is not None:
         num_workers = args.num_workers
     else:
         num_workers = 0 if args.subset is not None else 2
 
-    g = torch.Generator()
-    g.manual_seed(args.seed)
+    train_generator = torch.Generator()
+    train_generator.manual_seed(args.seed)
 
     train_loader = DataLoader(
         train_ds,
@@ -319,7 +419,7 @@ def main():
         shuffle=True,
         num_workers=num_workers,
         worker_init_fn=seed_worker,
-        generator=g,
+        generator=train_generator,
         pin_memory=(device.type == "cuda")
     )
 
@@ -344,6 +444,7 @@ def main():
     ).to(device)
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.wd)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
     scaler = torch.amp.GradScaler("cuda")
     criterion = CombinedBCEDiceLoss(smooth=1.0)
 
@@ -364,22 +465,55 @@ def main():
         if "optimizer_state_dict" in last_ckpt:
             optimizer.load_state_dict(last_ckpt["optimizer_state_dict"])
 
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
-            optimizer, T_max=args.epochs, last_epoch=last_ckpt["epoch"]
-        )
+        # Directly restore scheduler state (do not rebuild from last_epoch)
+        if "scheduler_state_dict" in last_ckpt:
+            scheduler.load_state_dict(last_ckpt["scheduler_state_dict"])
 
-        if os.path.exists(best_pt_path):
-            best_ckpt = torch.load(best_pt_path, map_location=device, weights_only=False)
-            best_val_dice = float(best_ckpt["val_dice"])
-            best_epoch = int(best_ckpt["epoch"])
-            patience_counter = (last_ckpt["epoch"]) - best_epoch
+        # Restore GradScaler state
+        if "scaler_state_dict" in last_ckpt and last_ckpt["scaler_state_dict"] is not None:
+            scaler.load_state_dict(last_ckpt["scaler_state_dict"])
+
+        best_val_dice = float(last_ckpt.get("best_val_dice", -1.0))
+        best_epoch = int(last_ckpt.get("best_epoch", -1))
+        patience_counter = int(last_ckpt.get("patience_counter", 0))
+
+        # Restore complete RNG states
+        if "rng_states" in last_ckpt and last_ckpt["rng_states"] is not None:
+            rng = last_ckpt["rng_states"]
+            if "python" in rng and rng["python"] is not None:
+                random.setstate(rng["python"])
+            if "numpy" in rng and rng["numpy"] is not None:
+                np.random.set_state(rng["numpy"])
+            if "torch_cpu" in rng and rng["torch_cpu"] is not None:
+                cpu_state = rng["torch_cpu"]
+                if isinstance(cpu_state, torch.Tensor):
+                    cpu_state = cpu_state.cpu()
+                torch.set_rng_state(cpu_state)
+            if "torch_cuda" in rng and rng["torch_cuda"] is not None and torch.cuda.is_available():
+                cuda_states = [s.cpu() if isinstance(s, torch.Tensor) else s for s in rng["torch_cuda"]]
+                torch.cuda.set_rng_state_all(cuda_states)
+            if "generator" in rng and rng["generator"] is not None:
+                gen_state = rng["generator"]
+                if isinstance(gen_state, torch.Tensor):
+                    gen_state = gen_state.cpu()
+                train_generator.set_state(gen_state)
+
+        # Record resume event into config.json
+        resume_event = {
+            "timestamp": datetime.now().isoformat(),
+            "epoch": start_epoch
+        }
+        if "resume_events" not in config_dict:
+            config_dict["resume_events"] = []
+        config_dict["resume_events"].append(resume_event)
+        with open(config_path, "w", encoding="utf-8") as f:
+            json.dump(config_dict, f, indent=2)
 
         csv_file = open(metrics_csv_path, "a", newline="", encoding="utf-8")
         csv_writer = csv.writer(csv_file)
         print(f"Resuming training run: {args.run_name} from epoch {start_epoch}/{args.epochs}")
         print(f"Current best val_dice: {best_val_dice:.4f} at epoch {best_epoch} (patience: {patience_counter}/{args.patience})")
     else:
-        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
         csv_file = open(metrics_csv_path, "w", newline="", encoding="utf-8")
         csv_writer = csv.writer(csv_file)
         csv_writer.writerow([
@@ -395,6 +529,7 @@ def main():
     print("-" * 105)
 
     final_train_dice = 0.0
+    completed_normally = False
 
     # =========================================================================
     # TRAINING LOOP
@@ -406,21 +541,40 @@ def main():
         train_dices = []
         total_train_samples = 0
 
-        for batch in train_loader:
+        total_batches = len(train_loader)
+        optimizer.zero_grad(set_to_none=True)
+        for batch_idx, batch in enumerate(train_loader):
             images = batch["image"].to(device, non_blocking=True)
             masks = batch["mask"].to(device, non_blocking=True)
             B = images.shape[0]
 
-            optimizer.zero_grad()
             with torch.amp.autocast("cuda"):
                 logits = model(images)
                 loss, _, _ = criterion(logits, masks)
 
-            scaler.scale(loss).backward()
-            scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
-            scaler.step(optimizer)
-            scaler.update()
+            if args.grad_accum == 1:
+                scaler.scale(loss).backward()
+                scaler.unscale_(optimizer)
+                torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+                scaler.step(optimizer)
+                scaler.update()
+                optimizer.zero_grad(set_to_none=True)
+            else:
+                window_idx = batch_idx // args.grad_accum
+                window_start = window_idx * args.grad_accum
+                window_end = min(total_batches, window_start + args.grad_accum)
+                current_window_size = window_end - window_start
+                is_step_boundary = (batch_idx + 1 == window_end)
+
+                scaled_loss = loss / current_window_size
+                scaler.scale(scaled_loss).backward()
+
+                if is_step_boundary:
+                    scaler.unscale_(optimizer)
+                    torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+                    scaler.step(optimizer)
+                    scaler.update()
+                    optimizer.zero_grad(set_to_none=True)
 
             train_loss_total += loss.item() * B
             total_train_samples += B
@@ -455,18 +609,35 @@ def main():
                 "epoch": epoch,
                 "model_state_dict": model.state_dict(),
                 "optimizer_state_dict": optimizer.state_dict(),
+                "scheduler_state_dict": scheduler.state_dict(),
+                "scaler_state_dict": scaler.state_dict() if scaler is not None else None,
                 "val_dice": best_val_dice,
+                "best_val_dice": best_val_dice,
+                "best_epoch": best_epoch,
                 "config": vars(args)
             }, best_pt_path)
         else:
             patience_counter += 1
 
-        # Always save last.pt
+        # Always save last.pt with full state and RNG states
+        rng_states = {
+            "python": random.getstate(),
+            "numpy": np.random.get_state(),
+            "torch_cpu": torch.get_rng_state(),
+            "torch_cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+            "generator": train_generator.get_state() if train_generator is not None else None,
+        }
         torch.save({
             "epoch": epoch,
             "model_state_dict": model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
+            "scheduler_state_dict": scheduler.state_dict(),
+            "scaler_state_dict": scaler.state_dict() if scaler is not None else None,
             "val_dice": val_res["dice"],
+            "best_val_dice": best_val_dice,
+            "best_epoch": best_epoch,
+            "patience_counter": patience_counter,
+            "rng_states": rng_states,
             "config": vars(args)
         }, last_pt_path)
 
@@ -494,163 +665,184 @@ def main():
               f"val_rec: {val_res['recall']:.4f} - val_empty: {val_res['empty_preds']} - "
               f"lr: {current_lr:.2e}{best_marker}", flush=True)
 
+        # Optional test stop flag
+        if args.stop_after_epoch is not None and epoch >= args.stop_after_epoch:
+            print(f"Stopping training after epoch {epoch} as requested by --stop_after_epoch.")
+            break
+
         # Early stopping check
         if patience_counter >= args.patience:
             print(f"Early stopping triggered at epoch {epoch}: no improvement in val Dice for {args.patience} epochs.")
+            completed_normally = True
             break
+
+        if epoch == args.epochs:
+            completed_normally = True
 
     csv_file.close()
 
+    if torch.cuda.is_available():
+        peak_alloc = torch.cuda.max_memory_allocated() / (1024 ** 2)
+        peak_res = torch.cuda.max_memory_reserved() / (1024 ** 2)
+        print(f"Peak CUDA Memory Allocated: {peak_alloc:.2f} MB ({peak_alloc / 1024:.2f} GB)")
+        print(f"Peak CUDA Memory Reserved : {peak_res:.2f} MB ({peak_res / 1024:.2f} GB)")
+
     # =========================================================================
-    # POST-TRAINING: EVALUATION OF BEST CHECKPOINT
+    # POST-TRAINING COMPLETION & RUN_COMPLETE.json
     # =========================================================================
-    print("-" * 105)
-    print(f"Loading best checkpoint from: {best_pt_path} (epoch {best_epoch}, val_dice: {best_val_dice:.4f})")
-    checkpoint = torch.load(best_pt_path, map_location=device, weights_only=False)
-    model.load_state_dict(checkpoint["model_state_dict"])
-    model.eval()
+    if completed_normally and os.path.exists(best_pt_path):
+        best_pt_sha = compute_file_sha256(best_pt_path)
+        run_complete_info = {
+            "final_epoch": epoch,
+            "best_epoch": best_epoch,
+            "best_val_dice": float(best_val_dice),
+            "best_pt_sha256": best_pt_sha,
+            "completed_at": datetime.now().isoformat()
+        }
+        with open(os.path.join(run_dir, "RUN_COMPLETE.json"), "w", encoding="utf-8") as f:
+            json.dump(run_complete_info, f, indent=2)
 
-    # Load splits metadata for size_tercile lookup
-    splits_csv_path = os.path.join("data", "splits", "splits.csv")
-    tercile_lookup = {}
-    if os.path.exists(splits_csv_path):
-        with open(splits_csv_path, "r", encoding="utf-8") as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                tercile_lookup[str(row["stem"])] = row.get("size_tercile", "unknown")
+        print("-" * 105)
+        print(f"Loading best checkpoint from: {best_pt_path} (epoch {best_epoch}, val_dice: {best_val_dice:.4f})")
+        checkpoint = torch.load(best_pt_path, map_location=device, weights_only=False)
+        model.load_state_dict(checkpoint["model_state_dict"])
+        model.eval()
 
-    # Evaluate all validation samples individually
-    val_records = []
-    with torch.no_grad():
-        for i in range(len(val_ds)):
-            sample = val_ds[i]
-            stem = str(sample["stem"])
-            img_tensor = sample["image"].unsqueeze(0).to(device)
-            mask_tensor = sample["mask"].unsqueeze(0).to(device)
+        # Load splits metadata for size_tercile lookup
+        splits_csv_path = os.path.join("data", "splits", "splits.csv")
+        tercile_lookup = {}
+        if os.path.exists(splits_csv_path):
+            with open(splits_csv_path, "r", encoding="utf-8") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    tercile_lookup[str(row["stem"])] = row.get("size_tercile", "unknown")
 
-            with torch.amp.autocast("cuda"):
-                logit = model(img_tensor)
-                prob = torch.sigmoid(logit)
+        # Evaluate all validation samples individually
+        val_records = []
+        with torch.no_grad():
+            for i in range(len(val_ds)):
+                sample = val_ds[i]
+                stem = str(sample["stem"])
+                img_tensor = sample["image"].unsqueeze(0).to(device)
+                mask_tensor = sample["mask"].unsqueeze(0).to(device)
 
-            pred_bin = (prob[0, 0] >= 0.5).to(torch.uint8).cpu().numpy()
-            gt_bin = (mask_tensor[0, 0] >= 0.5).to(torch.uint8).cpu().numpy()
+                with torch.amp.autocast("cuda"):
+                    logit = model(img_tensor)
+                    prob = torch.sigmoid(logit)
 
-            m = compute_sample_metrics(pred_bin, gt_bin)
-            rec = {
-                "stem": stem,
-                "dice": m["dice"],
-                "iou": m["iou"],
-                "precision": m["precision"],
-                "recall": m["recall"],
-                "pred_area": m["pred_area"],
-                "gt_area": m["gt_area"],
-                "touches_border": sample["touches_border"],
-                "size_tercile": tercile_lookup.get(stem, "unknown"),
-                "raw_h": sample["raw_h"],
-                "raw_w": sample["raw_w"],
-                "pred_bin": pred_bin,
-                "gt_bin": gt_bin
-            }
-            val_records.append(rec)
+                pred_bin = (prob[0, 0] >= 0.5).to(torch.uint8).cpu().numpy()
+                gt_bin = (mask_tensor[0, 0] >= 0.5).to(torch.uint8).cpu().numpy()
 
-    # Save val_preds_best.csv
-    preds_csv_path = os.path.join(run_dir, "val_preds_best.csv")
-    with open(preds_csv_path, "w", newline="", encoding="utf-8") as f:
-        fieldnames = [
-            "stem", "dice", "iou", "precision", "recall",
-            "pred_area", "gt_area", "touches_border",
-            "size_tercile", "raw_h", "raw_w"
-        ]
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
-        writer.writeheader()
-        for r in val_records:
-            row_dict = {k: r[k] for k in fieldnames}
-            row_dict["dice"] = f"{r['dice']:.6f}"
-            row_dict["iou"] = f"{r['iou']:.6f}"
-            row_dict["precision"] = f"{r['precision']:.6f}"
-            row_dict["recall"] = f"{r['recall']:.6f}"
-            writer.writerow(row_dict)
+                m = compute_sample_metrics(pred_bin, gt_bin)
+                rec = {
+                    "stem": stem,
+                    "dice": m["dice"],
+                    "iou": m["iou"],
+                    "precision": m["precision"],
+                    "recall": m["recall"],
+                    "pred_area": m["pred_area"],
+                    "gt_area": m["gt_area"],
+                    "touches_border": sample["touches_border"],
+                    "size_tercile": tercile_lookup.get(stem, "unknown"),
+                    "raw_h": sample["raw_h"],
+                    "raw_w": sample["raw_w"],
+                    "pred_bin": pred_bin,
+                    "gt_bin": gt_bin
+                }
+                val_records.append(rec)
 
-    print(f"Saved best validation predictions to: {preds_csv_path}")
+        # Save val_preds_best.csv
+        preds_csv_path = os.path.join(run_dir, "val_preds_best.csv")
+        with open(preds_csv_path, "w", newline="", encoding="utf-8") as f:
+            fieldnames = [
+                "stem", "dice", "iou", "precision", "recall",
+                "pred_area", "gt_area", "touches_border",
+                "size_tercile", "raw_h", "raw_w"
+            ]
+            writer = csv.DictWriter(f, fieldnames=fieldnames)
+            writer.writeheader()
+            for r in val_records:
+                row_dict = {k: r[k] for k in fieldnames}
+                row_dict["dice"] = f"{r['dice']:.6f}"
+                row_dict["iou"] = f"{r['iou']:.6f}"
+                row_dict["precision"] = f"{r['precision']:.6f}"
+                row_dict["recall"] = f"{r['recall']:.6f}"
+                writer.writerow(row_dict)
 
-    # Generate val_overlay_best.png (12 images: 4 best, 4 worst, 4 random)
-    sorted_by_dice = sorted(val_records, key=lambda x: x["dice"], reverse=True)
-    N = len(sorted_by_dice)
+        print(f"Saved best validation predictions to: {preds_csv_path}")
 
-    if N >= 12:
-        best_4 = [(r, "Best") for r in sorted_by_dice[:4]]
-        worst_4 = [(r, "Worst") for r in sorted_by_dice[-4:]]
-        # Exclude the top 4 and bottom 4 from random selection
-        remaining_records = sorted_by_dice[4:-4]
-        rng = random.Random(args.seed)
-        random_4 = [(r, "Random") for r in rng.sample(remaining_records, 4)]
-        selected_12 = best_4 + worst_4 + random_4
-    else:
-        selected_12 = [(r, f"Idx_{i}") for i, r in enumerate(sorted_by_dice[:12])]
+        # Generate val_overlay_best.png (12 images: 4 best, 4 worst, 4 random)
+        sorted_by_dice = sorted(val_records, key=lambda x: x["dice"], reverse=True)
+        N = len(sorted_by_dice)
 
-    # Create 3 rows x 4 cols overlay grid
-    fig, axes = plt.subplots(3, 4, figsize=(16, 12))
-    axes_flat = axes.flatten()
-
-    for idx, (rec, category) in enumerate(selected_12):
-        ax = axes_flat[idx]
-        stem = rec["stem"]
-        img_path = os.path.join("data", "processed_v2", f"size_{args.size}", "images", f"{stem}.png")
-        img_bgr = cv2.imread(img_path, cv2.IMREAD_COLOR)
-        if img_bgr is None:
-            # Fallback blank
-            img_rgb = np.zeros((args.size, args.size, 3), dtype=np.uint8)
+        if N >= 12:
+            best_4 = [(r, "Best") for r in sorted_by_dice[:4]]
+            worst_4 = [(r, "Worst") for r in sorted_by_dice[-4:]]
+            remaining_records = sorted_by_dice[4:-4]
+            rng = random.Random(args.seed)
+            random_4 = [(r, "Random") for r in rng.sample(remaining_records, 4)]
+            selected_12 = best_4 + worst_4 + random_4
         else:
-            img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+            selected_12 = [(r, f"Idx_{i}") for i, r in enumerate(sorted_by_dice[:12])]
 
-        overlay = img_rgb.copy()
-        # Draw GT contour in Green (0, 255, 0)
-        contours_gt, _ = cv2.findContours(rec["gt_bin"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        cv2.drawContours(overlay, contours_gt, -1, (0, 255, 0), 2)
+        fig, axes = plt.subplots(3, 4, figsize=(16, 12))
+        axes_flat = axes.flatten()
 
-        # Draw Prediction contour in Red (255, 0, 0)
-        contours_pred, _ = cv2.findContours(rec["pred_bin"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        cv2.drawContours(overlay, contours_pred, -1, (255, 0, 0), 2)
+        for idx, (rec, category) in enumerate(selected_12):
+            ax = axes_flat[idx]
+            stem = rec["stem"]
+            img_path = os.path.join("data", "processed_v2", f"size_{args.size}", "images", f"{stem}.png")
+            img_bgr = cv2.imread(img_path, cv2.IMREAD_COLOR)
+            if img_bgr is None:
+                img_rgb = np.zeros((args.size, args.size, 3), dtype=np.uint8)
+            else:
+                img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
 
-        ax.imshow(overlay)
-        ax.set_title(
-            f"[{category}] Stem: {stem}\n"
-            f"Dice: {rec['dice']:.3f} | IoU: {rec['iou']:.3f}\n"
-            f"GT: {rec['gt_area']}px | Pred: {rec['pred_area']}px",
-            fontsize=9
+            overlay = img_rgb.copy()
+            contours_gt, _ = cv2.findContours(rec["gt_bin"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cv2.drawContours(overlay, contours_gt, -1, (0, 255, 0), 2)
+
+            contours_pred, _ = cv2.findContours(rec["pred_bin"], cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cv2.drawContours(overlay, contours_pred, -1, (255, 0, 0), 2)
+
+            ax.imshow(overlay)
+            ax.set_title(
+                f"[{category}] Stem: {stem}\n"
+                f"Dice: {rec['dice']:.3f} | IoU: {rec['iou']:.3f}\n"
+                f"GT: {rec['gt_area']}px | Pred: {rec['pred_area']}px",
+                fontsize=9
+            )
+            ax.axis("off")
+
+        plt.suptitle(
+            f"Validation Predictions Overlay - Run: {args.run_name} (best.pt, Epoch {best_epoch})\n"
+            f"Green = Ground Truth Contour | Red = Prediction Contour",
+            fontsize=13, y=0.99
         )
-        ax.axis("off")
+        plt.tight_layout()
+        overlay_path = os.path.join(run_dir, "val_overlay_best.png")
+        plt.savefig(overlay_path, dpi=150, bbox_inches="tight")
+        plt.close()
 
-    plt.suptitle(
-        f"Validation Predictions Overlay - Run: {args.run_name} (best.pt, Epoch {best_epoch})\n"
-        f"Green = Ground Truth Contour | Red = Prediction Contour",
-        fontsize=13, y=0.99
-    )
-    plt.tight_layout()
-    overlay_path = os.path.join(run_dir, "val_overlay_best.png")
-    plt.savefig(overlay_path, dpi=150, bbox_inches="tight")
-    plt.close()
+        print(f"Saved validation overlay preview to: {overlay_path}")
 
-    print(f"Saved validation overlay preview to: {overlay_path}")
+        all_dices = [r["dice"] for r in val_records]
+        all_ious = [r["iou"] for r in val_records]
+        all_precs = [r["precision"] for r in val_records]
+        all_recs = [r["recall"] for r in val_records]
+        empty_count = sum(1 for r in val_records if r["pred_area"] == 0)
 
-    # Compute overall best summary metrics
-    all_dices = [r["dice"] for r in val_records]
-    all_ious = [r["iou"] for r in val_records]
-    all_precs = [r["precision"] for r in val_records]
-    all_recs = [r["recall"] for r in val_records]
-    empty_count = sum(1 for r in val_records if r["pred_area"] == 0)
-
-    print("=" * 75)
-    print(f"TRAINING SUMMARY: {args.run_name}")
-    print("=" * 75)
-    print(f"Best Epoch       : {best_epoch}")
-    print(f"Best Val Mean Dice: {np.mean(all_dices):.4f}")
-    print(f"Best Val Mean IoU : {np.mean(all_ious):.4f}")
-    print(f"Best Val Precision: {np.mean(all_precs):.4f}")
-    print(f"Best Val Recall   : {np.mean(all_recs):.4f}")
-    print(f"Val Empty Preds  : {empty_count} / {len(val_records)}")
-    print(f"Final Train Dice : {final_train_dice:.4f}")
-    print("=" * 75)
+        print("=" * 75)
+        print(f"TRAINING SUMMARY: {args.run_name}")
+        print("=" * 75)
+        print(f"Best Epoch        : {best_epoch}")
+        print(f"Best Val Mean Dice: {np.mean(all_dices):.4f}")
+        print(f"Best Val Mean IoU : {np.mean(all_ious):.4f}")
+        print(f"Best Val Precision: {np.mean(all_precs):.4f}")
+        print(f"Best Val Recall   : {np.mean(all_recs):.4f}")
+        print(f"Val Empty Preds   : {empty_count} / {len(val_records)}")
+        print(f"Final Train Dice  : {final_train_dice:.4f}")
+        print("=" * 75)
 
 
 if __name__ == "__main__":

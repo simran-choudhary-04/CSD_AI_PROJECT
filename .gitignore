@@ -8,3 +8,8 @@ venv/
 *.h5
 .DS_Store
 runs/
+data/VOC2007/
+data/processed/
+data/processed_v2/**/images/
+data/processed_v2/**/masks/
+reports/*.png
