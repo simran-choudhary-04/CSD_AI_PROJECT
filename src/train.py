@@ -275,6 +275,7 @@ def parse_args():
     parser.add_argument("--final", action="store_true", help="Refuse to start if src/ has uncommitted changes or if --resume is given")
     parser.add_argument("--stop_after_epoch", type=int, default=None, help="Stop after this epoch (for testing resumption)")
     parser.add_argument("--grad_accum", type=int, default=1, help="Number of gradient accumulation steps (>= 1)")
+    parser.add_argument("--arch", type=str, default="unet", choices=["unet", "unetplusplus", "deeplabv3plus"], help="Model architecture")
     args = parser.parse_args()
     if args.grad_accum < 1:
         parser.error("--grad_accum must be >= 1")
@@ -328,6 +329,7 @@ def main():
     else:
         config_dict = {
             "args": vars(args),
+            "arch": args.arch,
             "grad_accum": args.grad_accum,
             "effective_batch_size": args.batch * args.grad_accum,
             "seed": args.seed,
@@ -436,7 +438,16 @@ def main():
     # MODEL, OPTIMIZER, SCHEDULER, LOSS, AMP
     # =========================================================================
     weights = None if args.encoder_weights.lower() == "none" else args.encoder_weights
-    model = smp.Unet(
+    if args.arch == "unet":
+        model_cls = smp.Unet
+    elif args.arch == "unetplusplus":
+        model_cls = smp.UnetPlusPlus
+    elif args.arch == "deeplabv3plus":
+        model_cls = smp.DeepLabV3Plus
+    else:
+        raise ValueError(f"Unsupported architecture: {args.arch}")
+
+    model = model_cls(
         encoder_name=args.encoder,
         encoder_weights=weights,
         in_channels=3,

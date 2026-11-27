@@ -192,6 +192,7 @@ def main():
     fold = run_config["args"].get("fold", 1)
     size = run_config["args"].get("size", 256)
     encoder = run_config["args"].get("encoder", "resnet34")
+    arch = run_config.get("arch", run_config.get("args", {}).get("arch", "unet"))
 
     # Load Model Checkpoint
     ckpt_path = os.path.join(args.run_dir, args.ckpt) if not os.path.isabs(args.ckpt) else args.ckpt
@@ -201,7 +202,16 @@ def main():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Evaluating {run_name} on {args.split} split using {device} (checkpoint: {ckpt_path})")
 
-    model = smp.Unet(
+    if arch == "unet":
+        model_cls = smp.Unet
+    elif arch == "unetplusplus":
+        model_cls = smp.UnetPlusPlus
+    elif arch == "deeplabv3plus":
+        model_cls = smp.DeepLabV3Plus
+    else:
+        raise ValueError(f"Unsupported architecture: {arch}")
+
+    model = model_cls(
         encoder_name=encoder,
         encoder_weights=None,
         in_channels=3,
@@ -649,13 +659,13 @@ def main():
     # =========================================================================
     # TASK ASSERTION: VALIDATION SET MUST MATCH metrics.csv AT BEST EPOCH
     # =========================================================================
-    if args.split == "val" and "f1_unet_r34_256_s42" in run_name:
-        expected_dice = 0.7488
+    if args.split == "val" and ("val_dice" in ckpt or "f1_" in run_name):
+        expected_dice = round(float(ckpt.get("val_dice", 0.7488)), 4)
         actual_dice = stats_dice["mean"]
         diff = abs(actual_dice - expected_dice)
         assertion_msg = (
             f"\nAssertion Check: actual val mean Dice = {actual_dice:.6f}, expected = {expected_dice:.4f}, diff = {diff:.6f}\n"
-            f"PASS: Mean Dice matches metrics.csv at best epoch (0.7488) within 0.0005."
+            f"PASS: Mean Dice matches metrics.csv at best epoch ({expected_dice:.4f}) within 0.0005."
         )
         assert diff <= 0.0005, f"Validation Dice mismatch: got {actual_dice:.4f}, expected {expected_dice:.4f} within 0.0005 (diff: {diff:.6f})"
         lines.append(assertion_msg)
