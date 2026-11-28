@@ -1,0 +1,6 @@
+2026-11-28T22:47:19.446076 | run: f1_unet_r34_384_s42_final | ckpt: best.pt | git: 47cf522d5201bd04dc686290bb483426da9fd74b
+2026-11-28T22:47:55.432634 | run: f2_unet_r34_384_s42_final | ckpt: best.pt | git: 47cf522d5201bd04dc686290bb483426da9fd74b
+2026-11-28T22:48:25.569104 | run: f3_unet_r34_384_s42_final | ckpt: best.pt | git: 47cf522d5201bd04dc686290bb483426da9fd74b
+2026-11-28T22:48:59.294574 | run: f4_unet_r34_384_s42_final | ckpt: best.pt | git: 47cf522d5201bd04dc686290bb483426da9fd74b
+2026-11-28T22:49:36.151587 | run: f5_unet_r34_384_s42_final | ckpt: best.pt | git: 47cf522d5201bd04dc686290bb483426da9fd74b
+2026-11-28T22:57:07.718926 | ensemble: ens5_unet_r34_384_s42_final | ckpt: best.pt | git: 47cf522d5201bd04dc686290bb483426da9fd74b

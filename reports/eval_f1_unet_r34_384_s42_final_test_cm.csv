@@ -1,0 +1,7 @@
+Class,Pred_Positive,Pred_Negative,Total_GT
+GT_Positive,40460,13105,53565
+GT_Negative,10823,12174460,12185283
+
+Normalized (Over Total Pixels),Pred_Positive,Pred_Negative
+GT_Positive,0.003306,0.001071
+GT_Negative,0.000884,0.994739
