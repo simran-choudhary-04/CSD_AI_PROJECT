@@ -1,11 +1,9 @@
---extra-index-url https://download.pytorch.org/whl/cu124
-opencv-python
-matplotlib
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
+streamlit
+segmentation-models-pytorch
+opencv-python-headless
 numpy
-tqdm
-scikit-learn
-pandas
-torch==2.6.0
-torchvision==0.21.0
-albumentations==2.0.8
-segmentation-models-pytorch==0.6.0
+pillow
+matplotlib
