@@ -1,0 +1,88 @@
+================================================================================
+     MODEL EVALUATION REPORT: F5_UNET_R34_384_S42_FINAL (VAL SPLIT)
+     Generated: 2026-11-28 02:11:23
+================================================================================
+
+CONVENTIONS & EVALUATION PROTOCOL:
+- Prediction threshold: 0.5
+- Metrics computed per-image then averaged across images.
+- Empty prediction convention: an empty prediction gives Dice = 0, IoU = 0,
+  precision = 0, recall = 0 and is counted in n_empty.
+- Precision is reported both over all images and averaged only over non-empty predictions.
+--------------------------------------------------------------------------------
+
+1. SUMMARY METRICS TABLE:
+Metric                    | Mean     | Std      | Median   | P5       | P25      | P75      | Count
+------------------------------------------------------------------------------------------
+Dice                      | 0.7510   | 0.2155   | 0.8318   | 0.2692   | 0.7459   | 0.8761   | 84
+IoU                       | 0.6378   | 0.2155   | 0.7121   | 0.1557   | 0.5947   | 0.7795   | 84
+Precision (all images)    | 0.7490   | 0.2310   | 0.8183   | 0.2246   | 0.6579   | 0.9117   | 84
+Precision (non-empty)     | 0.7490   | 0.2310   | 0.8183   | 0.2246   | 0.6579   | 0.9117   | 84
+Recall                    | 0.7903   | 0.2316   | 0.8706   | 0.1753   | 0.7666   | 0.9276   | 84
+HD95 (pixels, valid)      | 12.6770  | 23.9951  | 4.1709   | 2.0000   | 2.9292   | 11.8934  | 84
+------------------------------------------------------------------------------------------
+Number of empty predictions : 0 / 84 (0.00%)
+Images with Dice < 0.1       : 3 / 84 (3.57%)
+
+2. BOOTSTRAP 95% CONFIDENCE INTERVALS (2,000 Group Resamples, Seed 0):
+- Mean Dice 95% CI : [0.6989, 0.7962]
+- Mean IoU  95% CI : [0.5863, 0.6838]
+
+3. PIXEL-LEVEL CONFUSION MATRIX (Summed over split):
+- True Positives  (TP) :     47,846 (0.386%)
+- False Positives (FP) :     13,072 (0.106%)
+- False Negatives (FN) :     22,888 (0.185%)
+- True Negatives  (TN) : 12,302,498 (99.323%)
+- Total Pixels         : 12,386,304
+- Global Pixel Dice    : 0.7269
+- Global Pixel Prec    : 0.7854
+- Global Pixel Recall  : 0.6764
+
+4. LESION-LEVEL MATCHING (Connected Components, Connectivity=8):
+--- IoU Threshold >= 0.1 ---
+  - Total GT Lesions       : 84
+  - Detected GT Lesions    : 80 (95.24%)
+  - Missed GT Lesions      : 4 (4.76%)
+  - False-Positive Preds   : 8 / 88 pred components
+  - Images with >= 1 Det   : 80 / 84 (95.24%)
+--- IoU Threshold >= 0.3 ---
+  - Total GT Lesions       : 84
+  - Detected GT Lesions    : 75 (89.29%)
+  - Missed GT Lesions      : 9 (10.71%)
+  - False-Positive Preds   : 13 / 88 pred components
+  - Images with >= 1 Det   : 75 / 84 (89.29%)
+
+5. STRATIFIED PERFORMANCE BREAKDOWNS:
+
+a) By Scar Size Tercile:
+Tercile      | Count  | Mean Dice  | Median Dice  | Mean IoU   | Median IoU
+---------------------------------------------------------------------------
+small        | 28     | 0.6933     | 0.7638       | 0.5781     | 0.6179    
+medium       | 28     | 0.8112     | 0.8414       | 0.6943     | 0.7262    
+large        | 28     | 0.7483     | 0.8472       | 0.6411     | 0.7353    
+
+b) By Border Touching Status:
+Touches Border  | Count  | Mean Dice  | Median Dice  | Mean IoU   | Median IoU
+---------------------------------------------------------------------------
+False           | 83     | 0.7600     | 0.8330       | 0.6455     | 0.7139    
+True            | 1      | 0.0000     | 0.0000       | 0.0000     | 0.0000    
+
+c) By 6 Most Common Raw Image Dimensions (H x W):
+Dimensions (H x W)   | Count  | Mean Dice  | Median Dice  | Mean IoU   | Median IoU
+--------------------------------------------------------------------------------
+474 x 478            | 11     | 0.7558     | 0.7980       | 0.6272     | 0.6639    
+508 x 667            | 6      | 0.8429     | 0.8706       | 0.7339     | 0.7710    
+464 x 500            | 4      | 0.6303     | 0.8216       | 0.5453     | 0.6994    
+507 x 667            | 4      | 0.8050     | 0.8194       | 0.6777     | 0.6947    
+360 x 455            | 4      | 0.8803     | 0.8718       | 0.7888     | 0.7733    
+402 x 546            | 4      | 0.8075     | 0.8010       | 0.6820     | 0.6714    
+
+6. ORIGINAL-RESOLUTION EVALUATION (Mapped back to raw cleaned mask):
+- Original Resolution Mean Dice   : 0.7501
+- Original Resolution Median Dice : 0.8322
+- Original Resolution Mean IoU    : 0.6365
+- Original Resolution Median IoU  : 0.7126
+================================================================================
+
+Assertion Check: actual val mean Dice = 0.750958, expected = 0.7509, diff = 0.000058
+PASS: Mean Dice matches metrics.csv at best epoch (0.7509) within 0.0005.
