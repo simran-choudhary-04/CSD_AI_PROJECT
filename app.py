@@ -265,7 +265,10 @@ with st.sidebar:
             try:
                 selected_img = Image.open(uploaded_file)
                 selected_img.load()
-            except (Image.DecompressionBombError, OSError, ValueError):
+                if (selected_img.width * selected_img.height) > Image.MAX_IMAGE_PIXELS:
+                    st.error("Invalid or oversized image (max ~20 MP).")
+                    st.stop()
+            except (Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, ValueError):
                 st.error("Invalid or oversized image (max ~20 MP).")
                 st.stop()
             input_identifier = uploaded_file.name
@@ -349,7 +352,7 @@ with tab_live:
 
         if "last_inference" not in st.session_state or st.session_state["last_inference"].get("key") != cache_key:
             with st.spinner("Executing neural segmentation pipeline on CPU..."):
-                rgb_orig, prob_384, prob_orig, latency_ms = model_runner.predict_prob(
+                rgb_orig, prob_384, prob_orig, latency_ms, meta = model_runner.predict_prob_with_meta(
                     selected_img, mode=mode_key, fold_idx=fold_choice
                 )
                 st.session_state["last_inference"] = {
@@ -358,6 +361,8 @@ with tab_live:
                     "prob_384": prob_384,
                     "prob_orig": prob_orig,
                     "latency_ms": latency_ms,
+                    "meta": meta,
+                    "downscaled_from": meta.get("downscaled_from"),
                     "identifier": input_identifier,
                 }
 
@@ -366,9 +371,10 @@ with tab_live:
         prob_384 = cached["prob_384"]
         prob_orig = cached["prob_orig"]
         latency_ms = cached["latency_ms"]
+        meta = cached.get("meta", {})
+        downscaled = cached.get("downscaled_from")
 
         # Compute instant morphometrics at current threshold
-        downscaled = getattr(model_runner, "last_meta", {}).get("downscaled_from")
         morpho = compute_morphometrics(prob_384, prob_orig, threshold=threshold, downscaled_from=downscaled)
         orig_h, orig_w = rgb_orig.shape[:2]
         mask_orig = (prob_orig >= threshold).astype(np.uint8)
@@ -605,15 +611,16 @@ with tab_bench:
         st.metric(
             "5-Fold Ensemble Test Dice",
             "0.7681",
-            delta="+0.0287 (Paired 95% CI: +0.0171 to +0.0430)",
-            help="Paired cluster bootstrap across 73 test clusters (2,000 resamples, seed 0)",
+            delta="+0.0287 vs fold mean",
+            delta_color="off",
+            help="Ensemble gain vs mean of individual fold models (0.7394). Paired cluster bootstrap 95% CI: +0.0171 to +0.0430 across 73 test clusters (2,000 resamples, seed 0).",
         )
     with kpi2:
         st.metric("Global Pixel Dice (N=83)", "0.8001", "12,238,848 Pixels")
     with kpi3:
         st.metric("Lesion Detection (IoU ≥ 0.3)", "93.98%", "78 / 83 Lesions")
     with kpi4:
-        st.metric("5-Fold OOF Median Dice", "0.8317", "N = 418 Images")
+        st.metric("Validation-selected CV Median Dice", "0.8317", "N = 418 Images")
 
     st.markdown("---")
     col_t1, col_t2 = st.columns(2)
@@ -641,7 +648,7 @@ with tab_bench:
             | Fold 4 (N = 83) | 0.7693 | 0.6567 | 22.03 | 0.7780 | 0.7997 |
             | Fold 5 (N = 84) | 0.7510 | 0.6378 | 12.68 | 0.7490 | 0.7903 |
             | **Cross-Fold Mean ± SD** | **0.7499 ± 0.0198** | **0.6357 ± 0.0212** | **16.67 ± 5.61** | **0.7733** | **0.7664** |
-            | **Pooled OOF (N = 418)** | **0.7499 [0.7281, 0.7709]** | **0.6357 [0.6136, 0.6577]** | **16.64 (Med 4.72)** | **0.7733** | **0.7664** |
+            | **Validation-selected CV (N = 418)** | **0.7499 [0.7281, 0.7709]** | **0.6357 [0.6136, 0.6577]** | **16.64 (Med 4.72)** | **0.7733** | **0.7664** |
             """
         )
 

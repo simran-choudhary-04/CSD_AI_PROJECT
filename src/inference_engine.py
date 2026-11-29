@@ -21,6 +21,8 @@ from PIL import Image, ImageOps
 
 # Cap maximum decompression pixels to prevent decompression bomb attacks
 Image.MAX_IMAGE_PIXELS = 20_000_000
+import warnings
+warnings.simplefilter("error", Image.DecompressionBombWarning)
 
 import matplotlib
 matplotlib.use("Agg")
@@ -210,6 +212,48 @@ class ModelRunner:
 
         return rgb_orig_np, prob_384, prob_orig, latency_ms
 
+    def predict_prob_with_meta(
+        self,
+        pil_img: Image.Image,
+        mode: str = "ensemble",
+        fold_idx: int = 1
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, float, Dict[str, Any]]:
+        """
+        Run inference in either 'single' or 'ensemble' mode and return spatial
+        letterbox metadata dictionary alongside prediction outputs.
+
+        Returns:
+            rgb_orig_np: (H, W, 3) original RGB image array.
+            prob_384: (384, 384) letterboxed posterior probability map.
+            prob_orig: (H, W) inverse-mapped probability map at raw scan resolution.
+            latency_ms: Execution time in milliseconds.
+            meta_dict: Dictionary of letterbox geometry, scale, and downscaled_from dimensions.
+        """
+        input_tensor, rgb_orig_np, meta = preprocess_image(pil_img, size=384)
+        self.last_meta = meta
+
+        t0 = time.perf_counter()
+        with self._lock, torch.no_grad():
+            if mode == "single":
+                self._load_fold_weights(fold_idx)
+                logits = self.model(input_tensor)
+                prob_384 = torch.sigmoid(logits)[0, 0].cpu().numpy()
+            elif mode == "ensemble":
+                probs = []
+                for f in range(1, 6):
+                    self._load_fold_weights(f)
+                    logits = self.model(input_tensor)
+                    prob_f = torch.sigmoid(logits)[0, 0].cpu().numpy()
+                    probs.append(prob_f)
+                prob_384 = np.mean(np.stack(probs, axis=0), axis=0)
+            else:
+                raise ValueError(f"Unknown inference mode: {mode}. Must be 'single' or 'ensemble'.")
+
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+        prob_orig = inverse_map_prob(prob_384, meta)
+
+        return rgb_orig_np, prob_384, prob_orig, latency_ms, meta
+
 
 def compute_morphometrics(
     prob_384: np.ndarray,
@@ -397,10 +441,10 @@ def render_roi_zoom(
         placeholder = np.full((320, 320, 3), 20, dtype=np.uint8)
         cv2.putText(
             placeholder,
-            "No defect detected above threshold",
-            (25, 160),
+            "No candidate region above threshold",
+            (20, 160),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.50,
+            0.46,
             (160, 175, 195),
             1,
             cv2.LINE_AA,

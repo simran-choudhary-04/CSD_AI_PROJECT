@@ -283,9 +283,9 @@ def make_figure_2():
                  arrowprops=dict(arrowstyle="->", color=C_ORANGE, lw=1.2), fontsize=8, fontweight="bold",
                  bbox=dict(boxstyle="round,pad=0.2", facecolor="white", edgecolor=C_ORANGE, alpha=0.9))
 
-    # U-Net Ep 49 upper-right: xy=(49, 0.7534), xytext=(40, 0.81)
-    ax1.annotate(f"U-Net Best: {best_u_val:.4f}\n(Epoch {best_u_ep})",
-                 xy=(best_u_ep, best_u_val), xytext=(40, 0.81),
+    # U-Net Ep 49 upper-right: xy=(49, 0.7534), xytext=(36, 0.81)
+    ax1.annotate("U-Net Best: 0.7533*\n(re-evaluated best.pt)",
+                 xy=(best_u_ep, best_u_val), xytext=(36, 0.81),
                  arrowprops=dict(arrowstyle="->", color=C_BLUE, lw=1.2), fontsize=8, fontweight="bold",
                  bbox=dict(boxstyle="round,pad=0.2", facecolor="white", edgecolor=C_BLUE, alpha=0.9))
 
@@ -315,15 +315,15 @@ def make_figure_2():
 
     ax2.set_xlabel("Epoch")
     ax2.set_ylabel("Combined Loss (BCE + Dice)")
-    ax2.set_title("(b) Loss Dynamics: U-Net Convergence vs. U-Net++ Early Plateau", loc="left", pad=8)
+    ax2.set_title("(b) Training and Validation Loss (Fold 1)", loc="left", pad=8)
     ax2.set_xlim(1, 62)
     ax2.set_ylim(0.10, 0.75)
     ax2.grid(True, alpha=0.6)
     ax2.legend(loc="upper right", framealpha=0.9, fontsize=8)
 
     plt.tight_layout(rect=[0, 0.04, 1, 1])
-    fig.text(0.5, 0.01, "*Note: U-Net++ early stop used val-Dice patience=15 under CosineAnnealingLR(T_max=60), i.e. at high LR.",
-             ha="center", fontsize=8, color="#555555", style="italic")
+    fig.text(0.5, 0.01, "*Note: U-Net best.pt evaluates to 0.7533 under locked post-hoc evaluation (0.7534 logged during epoch-end training loop). U-Net++ early stop used val-Dice patience=15 under CosineAnnealingLR(T_max=60).",
+             ha="center", fontsize=7.5, color="#555555", style="italic")
     plt.subplots_adjust(bottom=0.12)
     out_path = os.path.join(OUT_DIR, "fig2_training_curves.png")
     fig.savefig(out_path, dpi=300)
@@ -476,7 +476,7 @@ def make_figure_3():
     cb = fig.colorbar(im5, cax=cbar_ax)
     cb.set_label("Posterior Probability P(Scar | x)", fontsize=9, fontweight="bold")
 
-    fig.text(0.5, 0.01, "Case selection: Showcases diverse Fold-1 validation morphology (typical large niche, subtle small niche, elongated niche, and acoustic distractor artifact).",
+    fig.text(0.5, 0.01, "Case selection: Hand-selected by the authors to showcase diverse Fold-1 validation morphology (typical large niche, subtle small niche, elongated niche, and difficult distractor scan).",
              ha="center", fontsize=8, color="#555555", style="italic")
     plt.subplots_adjust(left=0.08, right=0.90, top=0.94, bottom=0.05, wspace=0.06, hspace=0.12)
     out_path = os.path.join(OUT_DIR, "fig3_arch_heatmaps.png")
@@ -490,7 +490,7 @@ def make_figure_3():
 # =============================================================================
 def make_figure_4():
     print("Generating Figure 4: CV, Test Ensemble & Tercile Performance...")
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.5, 4.8), facecolor="white")
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14.0, 5.8), facecolor="white")
 
     # -------------------------------------------------------------------------
     # Panel (a): Models, OOF & Test Ensemble Benchmark (Dynamically Parsed)
@@ -535,7 +535,7 @@ def make_figure_4():
         "F1 U-Net\n(384²)",
         "F1 DeepLabV3+\n(384²)",
         "F1 U-Net++\n(384²)",
-        "5-Fold Pooled\nOOF (N=418)",
+        "Validation-Selected\nCV (N=418)",
         "Test 5-Fold\nMean* (N=83)",
         "Test 5-Fold\nEnsemble (N=83)"
     ]
@@ -605,21 +605,23 @@ def make_figure_4():
     ax1.set_xticks(x)
     ax1.set_xticklabels(models_labels, fontsize=8)
     ax1.set_ylabel("Metric Score")
-    ax1.set_title("(a) Performance Across Models, 5-Fold OOF & Locked Test Ensemble\n[Error Bars: 95% Cluster Bootstrap CIs / SD]", loc="left", pad=8)
+    ax1.set_title("(a) Performance Across Models, Validation-Selected CV & Locked Test Ensemble\n[Error Bars: 95% Cluster Bootstrap CIs / SD]", loc="center", pad=32)
     ax1.set_ylim(0.0, 0.98)
     ax1.grid(True, axis="y", alpha=0.6)
 
     handle_ci = mlines.Line2D([], [], color="black", lw=1.5, label="Black = 95% Bootstrap CI")
     handle_sd = mlines.Line2D([], [], color="#DC2626", lw=1.5, label="Crimson = ±1 Cross-Fold SD")
-    ax1.legend(handles=[b1, b2, handle_ci, handle_sd], loc="upper left", framealpha=0.9, fontsize=8)
+    # Move legend above axes with ncol=2 so no bar or whisker is covered
+    ax1.legend(handles=[b1, b2, handle_ci, handle_sd], loc="lower center", bbox_to_anchor=(0.5, 1.02),
+               ncol=2, framealpha=0.9, fontsize=7.5)
 
     # Footnote for Test Mean SD
     ax1.text(0.5, -0.22, "* Error bars indicate 95% bootstrap CIs (groups 1–4, 6) or cross-fold standard deviation (group 5).",
              transform=ax1.transAxes, ha="center", fontsize=7.5, fontstyle="italic", color="#444444")
 
-    # Callout: Ensemble Gain placed at y = 0.87
+    # Callout: Ensemble Gain placed at y = 0.85 (clean open whitespace)
     ax1.annotate("Ensemble Gain:\nDice = 0.7681\n(+0.0287, Paired 95% CI:\n[0.0171, 0.0430])",
-                 xy=(5 - width/2, 0.7681), xytext=(3.6, 0.87),
+                 xy=(5 - width/2, 0.7681), xytext=(3.6, 0.85),
                  arrowprops=dict(arrowstyle="->", color="#003366", lw=1.2), fontsize=7.5, fontweight="bold",
                  bbox=dict(boxstyle="round,pad=0.25", facecolor="#E6F2FF", edgecolor="#003366", alpha=0.95))
 
@@ -649,20 +651,22 @@ def make_figure_4():
     x_t = np.arange(len(terciles))
     w_t = 0.20
 
-    ax2.bar(x_t - 1.5*w_t, oof_means, w_t, label="5-Fold OOF Mean Dice (N=418)", color="#4682B4", edgecolor="#224466", alpha=0.9)
-    ax2.bar(x_t - 0.5*w_t, oof_meds, w_t, label="5-Fold OOF Median Dice (N=418)", color="#6BAED6", edgecolor="#224466", alpha=0.9)
-    ax2.bar(x_t + 0.5*w_t, test_means, w_t, label="Test Ensemble Mean Dice (N=83)", color="#E6550D", edgecolor="#8C2D04", alpha=0.9)
-    ax2.bar(x_t + 1.5*w_t, test_meds, w_t, label="Test Ensemble Median Dice (N=83)", color="#FDAE6B", edgecolor="#8C2D04", alpha=0.9)
+    ax2.bar(x_t - 1.5*w_t, oof_means, w_t, label="Validation-Selected CV Mean (N=418)", color="#4682B4", edgecolor="#224466", alpha=0.9)
+    ax2.bar(x_t - 0.5*w_t, oof_meds, w_t, label="Validation-Selected CV Median (N=418)", color="#6BAED6", edgecolor="#224466", alpha=0.9)
+    ax2.bar(x_t + 0.5*w_t, test_means, w_t, label="Test Ensemble Mean (N=83)", color="#E6550D", edgecolor="#8C2D04", alpha=0.9)
+    ax2.bar(x_t + 1.5*w_t, test_meds, w_t, label="Test Ensemble Median (N=83)", color="#FDAE6B", edgecolor="#8C2D04", alpha=0.9)
 
     ax2.set_xticks(x_t)
     ax2.set_xticklabels(terciles, fontsize=8.5, fontweight="medium")
     ax2.set_ylabel("Dice Score")
-    ax2.set_title("(b) Stratified Performance by Scar Size Terciles\n[Validation OOF vs. Locked Test Ensemble]", loc="left", pad=8)
+    ax2.set_title("(b) Stratified Performance by Scar Size Terciles\n[Validation-Selected CV vs. Locked Test Ensemble]", loc="center", pad=32)
     ax2.set_ylim(0.0, 1.05)
     ax2.grid(True, axis="y", alpha=0.6)
-    ax2.legend(loc="upper left", framealpha=0.9, fontsize=7.5)
+    # Move legend above axes with ncol=2 so no bar or whisker is covered
+    ax2.legend(loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=2, framealpha=0.9, fontsize=7.5)
 
-    plt.tight_layout()
+    plt.tight_layout(rect=[0, 0.04, 1, 0.98])
+    plt.subplots_adjust(top=0.80, bottom=0.18)
     out_path = os.path.join(OUT_DIR, "fig4_cv_and_terciles.png")
     fig.savefig(out_path, dpi=300)
     plt.close(fig)
