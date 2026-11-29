@@ -5,6 +5,7 @@ Automated Cesarean Scar Defect (Uterine Niche) Delineation in Transvaginal Ultra
 
 import sys
 from pathlib import Path
+from typing import Optional, Tuple, Dict, Any
 
 # Add project root to path before internal imports
 BASE_DIR = Path(__file__).resolve().parent
@@ -206,7 +207,7 @@ st.markdown(
         <div class="pill-container">
             <span class="metric-pill">🔬 U-Net ResNet34 • 5-Fold Probability Ensemble</span>
             <span class="metric-pill">🎯 Locked Held-Out Test Mean Dice: 0.7681 [0.7185, 0.8112]</span>
-            <span class="metric-pill">🛡️ Lesion Detection Sensitivity (IoU ≥ 0.3): 93.98%</span>
+            <span class="metric-pill">🛡️ Lesion Detection Sensitivity (IoU ≥ 0.3): 93.98% (lesion-level, positive-only data)</span>
             <span class="metric-pill">📐 Zero-Crop 384×384 Aspect-Preserving Letterbox</span>
         </div>
     </div>
@@ -261,7 +262,12 @@ with st.sidebar:
             help="Supports standard ultrasound formats with automated EXIF rotation & channel normalization.",
         )
         if uploaded_file is not None:
-            selected_img = Image.open(uploaded_file)
+            try:
+                selected_img = Image.open(uploaded_file)
+                selected_img.load()
+            except (Image.DecompressionBombError, OSError, ValueError):
+                st.error("Invalid or oversized image (max ~20 MP).")
+                st.stop()
             input_identifier = uploaded_file.name
 
     st.markdown("---")
@@ -290,8 +296,9 @@ with st.sidebar:
         max_value=0.90,
         value=0.50,
         step=0.05,
-        help="Operating point: 0.50 corresponds to the validated clinical checkpoint.",
+        help="Operating point: 0.50 corresponds to the validated checkpoint. Reported test benchmarks apply strictly at τ = 0.50.",
     )
+    st.caption("ℹ️ *Reported test benchmarks apply strictly at τ = 0.50.*")
 
     opacity = st.slider(
         "Overlay Lesion Opacity",
@@ -361,17 +368,22 @@ with tab_live:
         latency_ms = cached["latency_ms"]
 
         # Compute instant morphometrics at current threshold
-        morpho = compute_morphometrics(prob_384, prob_orig, threshold=threshold)
+        downscaled = getattr(model_runner, "last_meta", {}).get("downscaled_from")
+        morpho = compute_morphometrics(prob_384, prob_orig, threshold=threshold, downscaled_from=downscaled)
         orig_h, orig_w = rgb_orig.shape[:2]
         mask_orig = (prob_orig >= threshold).astype(np.uint8)
 
         # Status Banner
+        downscale_note = f" (Downscaled from {morpho['downscaled_from'][1]}×{morpho['downscaled_from'][0]} px)" if morpho.get("downscaled_from") else ""
         if morpho["detected"]:
             st.markdown(
                 f"""
                 <div class="status-emerald">
-                    <span>✅ <b>Defect Detected:</b> {morpho['area_px_orig']:,} px ({morpho['area_pct_orig']:.2f}% of scan) | {morpho['size_tercile']} Tercile | {morpho['num_components']} Component(s)</span>
-                    <span style="font-size: 12px; font-weight: normal; color: #D1FAE5;">Latency: {latency_ms:.0f} ms ({mode_key.capitalize()} Mode)</span>
+                    <div>
+                        <div>🎯 <b>Candidate Region Delineated (Research Output):</b> {morpho['area_px_orig']:,} px ({morpho['area_pct_orig']:.2f}% of scan){downscale_note} | {morpho['size_tercile']} Tercile | {morpho['num_components']} Component(s)</div>
+                        <div style="font-size: 12px; color: #A7F3D0; margin-top: 4px;">⚠️ Note: Trained exclusively on confirmed-positive scans; model includes no normal-scan or out-of-distribution (OOD) guard.</div>
+                    </div>
+                    <span style="font-size: 12px; font-weight: normal; color: #D1FAE5; white-space: nowrap; margin-left: 12px;">Latency: {latency_ms:.0f} ms ({mode_key.capitalize()} Mode)</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -380,8 +392,11 @@ with tab_live:
             st.markdown(
                 f"""
                 <div class="status-amber">
-                    <span>⚠️ <b>No Defect Above Cutoff:</b> Maximum posterior confidence is {morpho['peak_prob']:.3f} (Operating Threshold: {threshold:.2f}).</span>
-                    <span style="font-size: 12px; font-weight: normal; color: #FEF3C7;">Latency: {latency_ms:.0f} ms</span>
+                    <div>
+                        <div>⚠️ <b>No Candidate Region Above Cutoff:</b> Maximum posterior probability is {morpho['peak_prob']:.3f} (Operating Threshold: {threshold:.2f}).{downscale_note}</div>
+                        <div style="font-size: 12px; color: #FDE68A; margin-top: 4px;">⚠️ Note: Trained exclusively on confirmed-positive scans; model includes no normal-scan or out-of-distribution (OOD) guard.</div>
+                    </div>
+                    <span style="font-size: 12px; font-weight: normal; color: #FEF3C7; white-space: nowrap; margin-left: 12px;">Latency: {latency_ms:.0f} ms</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -391,11 +406,11 @@ with tab_live:
         col1, col2 = st.columns(2)
         with col1:
             st.markdown(f"**1. Original Ultrasound Scan** ({orig_w} × {orig_h} px)")
-            st.image(rgb_orig, use_container_width=True)
+            st.image(rgb_orig, width="stretch")
 
             st.markdown("**3. Posterior Probability Heatmap** [0.0 – 1.0]")
             heatmap_rgb = render_heatmap(prob_orig, cmap_name=cmap_choice)
-            st.image(heatmap_rgb, use_container_width=True)
+            st.image(heatmap_rgb, width="stretch")
 
         with col2:
             st.markdown("**2. Delineated Cesarean Scar Defect**")
@@ -407,7 +422,7 @@ with tab_live:
                 show_contour=show_contour,
                 show_bbox=show_bbox,
             )
-            st.image(overlay_rgb, use_container_width=True)
+            st.image(overlay_rgb, width="stretch")
 
             st.markdown("**4. Auto-Zoomed Lesion ROI Inspector**")
             roi_zoom_rgb = render_roi_zoom(
@@ -417,10 +432,11 @@ with tab_live:
                 contour_hex=color_hex,
                 opacity=opacity,
             )
-            st.image(roi_zoom_rgb, use_container_width=True)
+            st.image(roi_zoom_rgb, width="stretch")
 
         # Clinical Morphometrics KPI Cards
         st.markdown("### 📋 Clinical Morphometrics & Geometry")
+        st.caption("ℹ️ *Dataset Canvas Tercile (384² percentile; pixel area only, not calibrated mm or clinical RMT)*")
         st.markdown(
             f"""
             <div class="kpi-grid">
@@ -433,7 +449,7 @@ with tab_live:
                     <div class="kpi-value">{morpho['area_pct_orig']:.2f}%</div>
                 </div>
                 <div class="kpi-card">
-                    <div class="kpi-label">Size Tercile</div>
+                    <div class="kpi-label">Dataset Canvas Tercile</div>
                     <div class="kpi-value">{morpho['size_tercile']}</div>
                 </div>
                 <div class="kpi-card">
@@ -445,11 +461,11 @@ with tab_live:
                     <div class="kpi-value">{morpho['aspect_ratio']:.2f}</div>
                 </div>
                 <div class="kpi-card">
-                    <div class="kpi-label">Mean Confidence</div>
+                    <div class="kpi-label">Mean Model Probability (Uncalibrated)</div>
                     <div class="kpi-value">{morpho['mean_conf']:.3f}</div>
                 </div>
                 <div class="kpi-card">
-                    <div class="kpi-label">Peak Confidence</div>
+                    <div class="kpi-label">Peak Model Probability (Uncalibrated)</div>
                     <div class="kpi-value">{morpho['peak_prob']:.3f}</div>
                 </div>
             </div>
@@ -459,7 +475,7 @@ with tab_live:
 
         st.progress(
             min(1.0, max(0.0, morpho["mean_conf"])),
-            text=f"Lesion Confidence Score: {morpho['mean_conf'] * 100:.1f}%",
+            text=f"Mean Model Probability (Uncalibrated): {morpho['mean_conf'] * 100:.1f}%",
         )
 
         # Downloads Section
@@ -474,7 +490,7 @@ with tab_live:
                 data=mask_png_bytes,
                 file_name="csd_binary_mask.png",
                 mime="image/png",
-                use_container_width=True,
+                width="stretch",
             )
 
         # Overlay PNG
@@ -486,7 +502,7 @@ with tab_live:
                 data=overlay_png_bytes,
                 file_name="csd_delineated_scan.png",
                 mime="image/png",
-                use_container_width=True,
+                width="stretch",
             )
 
         # Heatmap PNG
@@ -498,7 +514,7 @@ with tab_live:
                 data=heatmap_png_bytes,
                 file_name="csd_posterior_heatmap.png",
                 mime="image/png",
-                use_container_width=True,
+                width="stretch",
             )
 
         # Morphometrics JSON
@@ -518,7 +534,7 @@ with tab_live:
                 data=morpho_json,
                 file_name="csd_morphometrics.json",
                 mime="application/json",
-                use_container_width=True,
+                width="stretch",
             )
 
         # Clinical Research Scope Disclaimer
@@ -526,7 +542,7 @@ with tab_live:
             """
             <div class="disclaimer-box">
                 <div class="disclaimer-title">⚠️ Clinical Research Scope & Technical Limitations</div>
-                This software is an investigational deep learning research tool trained exclusively on confirmed-positive CSD scans (VOCdevkit_CSD, N=501) for automated lesion delineation and morphometric localization—not absence-of-defect screening. It is <b>not</b> certified for standalone medical diagnosis or triage. Furthermore, scans with defects located directly along the bottom scanner border represent a documented limitation (3/3 edge cases missed across CV and test due to acoustic shadow collisions). Always cross-reference AI delineations with clinical history and multi-planar sonographic assessment.
+                This software is an investigational deep learning research tool trained exclusively on confirmed-positive CSD scans (VOCdevkit_CSD, N=501) for scar delineation—not absence-of-defect screening. It is <b>not</b> certified for standalone medical diagnosis or triage. All 3 flush bottom-border scans in the dataset (Stems 393, 620, 680) were missed (Dice 0.0000). Always cross-reference AI delineations with clinical history and multi-planar sonographic assessment.
             </div>
             """,
             unsafe_allow_html=True,
@@ -555,7 +571,7 @@ with tab_guide:
             """
             <div class="info-card">
                 <div class="info-card-header">2. The Crucial Role of Zero-Crop 384×384 Letterboxing</div>
-                Clinical transvaginal ultrasound scans in VOCdevkit_CSD span <b>76 distinct raw resolutions across 501 scans</b>. In our dataset audit, naive top-5% / bottom-10% heuristic cropping clipped <b>22 / 501 (4.39%) scars</b>—destroying <b>100%</b> of the defect on Stems 680 and 620—while <b>3 / 501 (0.60%) lesions</b> (Stems 393, 620, 680) lie flush against the bottom scan boundary. Our pipeline adopts aspect-ratio-preserving zero-crop letterbox padding to 384×384 with inverse-mapped bilinear projection back to the native coordinate space, guaranteeing 100% anatomical conservation.
+                Clinical transvaginal ultrasound scans in VOCdevkit_CSD span <b>76 distinct raw resolutions across 501 scans</b>. In our dataset audit, naive top-5% / bottom-10% heuristic cropping clipped <b>22 / 501 (4.39%) scars</b>—destroying <b>100%</b> of the defect on Stems 680 and 620—while <b>3 / 501 (0.60%) lesions</b> (Stems 393, 620, 680) lie flush against the bottom scan boundary. Our pipeline adopts aspect-ratio-preserving zero-crop letterbox padding to 384×384 with inverse-mapped bilinear projection back to the native coordinate space, preserving the full raw field of view without border cropping.
             </div>
             """,
             unsafe_allow_html=True,
@@ -565,8 +581,8 @@ with tab_guide:
         st.markdown(
             """
             <div class="info-card">
-                <div class="info-card-header">3. Leakage-Free Perceptual dHash Isolation & 5-Fold Ensembling</div>
-                Multi-frame ultrasound recordings frequently capture near-duplicate video frames of the identical anatomical niche from the same patient scan. Random image-level splitting introduces severe data leakage. We grouped all 501 images into <b>443 perceptual near-duplicate clusters</b> using localized dHash clustering (Hamming distance ≤ 10 and local distance ≤ 20). 5-fold cross-validation and hold-out test isolation were strictly enforced at the cluster level (zero leakage across splits). Averaging posterior probabilities across all 5 independent fold checkpoints delivers superior boundary sharpness and clinical robustness.
+                <div class="info-card-header">3. Near-Duplicate-Aware Perceptual dHash Isolation & 5-Fold Ensembling</div>
+                Multi-frame ultrasound recordings frequently capture near-duplicate video frames of the identical anatomical niche from the same patient scan. Random image-level splitting introduces severe data leakage. Near-duplicate-aware perceptual dHash clustering (443 clusters; patient IDs unavailable in VOCdevkit_CSD; zero cross-split overlap at Hamming ≤ 10 and ≤ 16) was implemented for 5-fold cross-validation and hold-out test isolation. Averaging posterior probabilities across all 5 independent fold checkpoints delivers lower 384-grid boundary error (HD95 10.79 px vs. 15.84 px single-fold mean) and higher held-out test Dice (0.7681 vs. 0.7394).
             </div>
             """,
             unsafe_allow_html=True,
@@ -575,7 +591,7 @@ with tab_guide:
     fig1_path = BASE_DIR / "reports" / "paper_figures" / "fig1_dataset_audit.png"
     if fig1_path.exists():
         st.markdown("#### Figure 1: Dataset Resolution Audit & Naive Cropping Hazard (IEEE Publication Figure)")
-        st.image(str(fig1_path), use_container_width=True)
+        st.image(str(fig1_path), width="stretch")
 
 # =============================================================================
 # TAB 3: VALIDATED BENCHMARKS
@@ -586,7 +602,12 @@ with tab_bench:
     # High-level summary KPI cards
     kpi1, kpi2, kpi3, kpi4 = st.columns(4)
     with kpi1:
-        st.metric("5-Fold Ensemble Test Dice", "0.7681", "+0.0287 vs Fold Mean")
+        st.metric(
+            "5-Fold Ensemble Test Dice",
+            "0.7681",
+            delta="+0.0287 (Paired 95% CI: +0.0171 to +0.0430)",
+            help="Paired cluster bootstrap across 73 test clusters (2,000 resamples, seed 0)",
+        )
     with kpi2:
         st.metric("Global Pixel Dice (N=83)", "0.8001", "12,238,848 Pixels")
     with kpi3:
@@ -603,16 +624,16 @@ with tab_bench:
             """
             | Architecture | Val Mean Dice [95% CI] | Val Mean IoU [95% CI] | Epochs | Best Ep |
             | :--- | :---: | :---: | :---: | :---: |
-            | **U-Net 384 (Winner)** | **0.7533 [0.7009, 0.7999]** | **0.6421 [0.5897, 0.6910]** | 60 | 49 |
+            | **U-Net 384 (Selected Fold-1 Model)** | **0.7533 [0.7009, 0.7999]** | **0.6421 [0.5897, 0.6910]** | 60 | 49 |
             | DeepLabV3+ 384 | 0.7474 [0.6925, 0.7970] | 0.6371 [0.5861, 0.6861] | 56 | 41 |
             | U-Net++ 384 | 0.7356 [0.6756, 0.7886] | 0.6279 [0.5715, 0.6818] | 32 (Stop) | 17 |
             """
         )
 
-        st.markdown("#### Table 2: 5-Fold Cross-Validation Performance (U-Net 384)")
+        st.markdown("#### Table 2: Validation-Selected 5-Fold CV (U-Net 384)")
         st.markdown(
             """
-            | Validation Split | Mean Dice | Mean IoU | HD95 (px) | Precision | Recall |
+            | Validation Split | Mean Dice | Mean IoU | HD95 (384-grid px) | Precision | Recall |
             | :--- | :---: | :---: | :---: | :---: | :---: |
             | Fold 1 (N = 84) | 0.7533 | 0.6421 | 11.31 | 0.7794 | 0.7670 |
             | Fold 2 (N = 84) | 0.7590 | 0.6418 | 13.98 | 0.8267 | 0.7345 |
@@ -628,7 +649,7 @@ with tab_bench:
         st.markdown("#### Table 3: Locked Held-Out Test Set Performance (N = 83)")
         st.markdown(
             """
-            | Model Configuration | Mean Dice [95% CI] | Mean IoU [95% CI] | Lesion Det (IoU ≥ 0.3) | Valid HD95 (px) |
+            | Model Configuration | Mean Dice (95% CI / ± SD) | Mean IoU (95% CI / ± SD) | Lesion Det (IoU ≥ 0.3) | Valid HD95 (384-grid px) |
             | :--- | :---: | :---: | :---: | :---: |
             | Test Fold 1 Checkpoint | 0.7371 | 0.6234 | 76 / 83 (91.57%) | 15.96 (Med 5.27) |
             | Test Fold 2 Checkpoint | 0.7323 | 0.6150 | 77 / 83 (92.77%) | 18.57 (Med 4.99) |
@@ -636,7 +657,7 @@ with tab_bench:
             | Test Fold 4 Checkpoint | 0.7386 | 0.6219 | 77 / 83 (92.77%) | 16.80 (Med 5.33) |
             | Test Fold 5 Checkpoint | 0.7457 | 0.6344 | 76 / 83 (91.57%) | 13.55 (Med 4.63) |
             | **Test 5-Fold Mean ± SD** | **0.7394 ± 0.0052** | **0.6241 ± 0.0070** | **91.57%–93.98%** | **15.84 ± 2.00** |
-            | **5-Fold Ensemble (Winner)** | **0.7681 [0.7185, 0.8112]** | **0.6578 [0.6083, 0.7027]** | **78 / 83 (93.98%)** | **10.79 (Med 4.24)** |
+            | **5-Fold Ensemble (Deployed)** | **0.7681 [0.7185, 0.8112]** | **0.6578 [0.6083, 0.7027]** | **78 / 83 (93.98%)** | **10.79 (Med 4.24)** |
             | *Original-Resolution Eval* | *0.7656 (Med 0.8309)* | *0.6543 (Med 0.7107)* | *78 / 83 (93.98%)* | *-* |
             """
         )
@@ -644,9 +665,9 @@ with tab_bench:
     fig4_path = BASE_DIR / "reports" / "paper_figures" / "fig4_cv_and_terciles.png"
     if fig4_path.exists():
         st.markdown("#### Figure 4: Cross-Validation & Stratified Tercile Performance (IEEE Publication Figure)")
-        st.image(str(fig4_path), use_container_width=True)
+        st.image(str(fig4_path), width="stretch")
 
     fig5_path = BASE_DIR / "reports" / "paper_figures" / "fig5_test_results_panel.png"
     if fig5_path.exists():
         st.markdown("#### Figure 5: Final Held-Out Test Evaluation & Confusion Matrix (IEEE Publication Figure)")
-        st.image(str(fig5_path), use_container_width=True)
+        st.image(str(fig5_path), width="stretch")

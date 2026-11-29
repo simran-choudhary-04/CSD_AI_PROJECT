@@ -209,7 +209,7 @@ def make_figure_1():
 
     ax_c.imshow(disp_680)
     ax_c.axhline(naive_bottom, color="#FF0055", linestyle="--", linewidth=1.8)
-    ax_c.text(w_680 * 0.03, naive_bottom - 12, "Naive 10% Bottom Crop Boundary", color="#FF0055", fontsize=8, fontweight="bold",
+    ax_c.text(w_680 * 0.02, naive_bottom - 12, "Naive 10% Bottom Crop Boundary", color="#FF0055", fontsize=7.2, fontweight="bold",
               bbox=dict(boxstyle="round,pad=0.2", facecolor="white", alpha=0.9, edgecolor="#FF0055"))
 
     # Compute centroid of GT scar on Stem 680
@@ -220,7 +220,7 @@ def make_figure_1():
     # Move callout badge above crop line with leader arrow down to the cyan contour
     ax_c.annotate("SCAR 100% LOST BY NAIVE CROP\n(GT Area = 282 px -> 0 px)",
                   xy=(scar_cx, scar_cy),
-                  xytext=(w_680 * 0.52, naive_bottom - 48),
+                  xytext=(w_680 * 0.60, naive_bottom - 50),
                   ha="center", va="center",
                   fontsize=8, fontweight="bold", color="white",
                   bbox=dict(boxstyle="round,pad=0.35", facecolor="#FF0055", alpha=0.92, edgecolor="none"),
@@ -250,7 +250,7 @@ def make_figure_2():
     # -------------------------------------------------------------------------
     # Panel (a): Validation Mean Dice vs. Epoch
     # -------------------------------------------------------------------------
-    ax1.plot(df_u["epoch"], df_u["val_dice"], color=C_BLUE, linewidth=2.0, label="U-Net 384 (Winner, 60 Ep)")
+    ax1.plot(df_u["epoch"], df_u["val_dice"], color=C_BLUE, linewidth=2.0, label="U-Net 384 (60 Ep)")
     ax1.plot(df_d["epoch"], df_d["val_dice"], color=C_ORANGE, linewidth=1.8, label="DeepLabV3+ 384 (56 Ep)")
     ax1.plot(df_p["epoch"], df_p["val_dice"], color=C_VERMILLION, linewidth=1.8, linestyle="-.", label="U-Net++ 384 (Stopped Ep 32)")
 
@@ -284,7 +284,7 @@ def make_figure_2():
                  bbox=dict(boxstyle="round,pad=0.2", facecolor="white", edgecolor=C_ORANGE, alpha=0.9))
 
     # U-Net Ep 49 upper-right: xy=(49, 0.7534), xytext=(40, 0.81)
-    ax1.annotate(f"U-Net Winner: {best_u_val:.4f}\n(Epoch {best_u_ep})",
+    ax1.annotate(f"U-Net Best: {best_u_val:.4f}\n(Epoch {best_u_ep})",
                  xy=(best_u_ep, best_u_val), xytext=(40, 0.81),
                  arrowprops=dict(arrowstyle="->", color=C_BLUE, lw=1.2), fontsize=8, fontweight="bold",
                  bbox=dict(boxstyle="round,pad=0.2", facecolor="white", edgecolor=C_BLUE, alpha=0.9))
@@ -301,10 +301,10 @@ def make_figure_2():
     # Panel (b): Training vs. Validation Loss Dynamics
     # -------------------------------------------------------------------------
     ax2.plot(df_u["epoch"], df_u["train_loss"], color=C_BLUE, linestyle="--", linewidth=1.5, label="U-Net Train Loss")
-    ax2.plot(df_u["epoch"], df_u["val_loss"], color=C_BLUE, linewidth=2.0, label="U-Net Val Loss (Smooth)")
+    ax2.plot(df_u["epoch"], df_u["val_loss"], color=C_BLUE, linewidth=2.0, label="U-Net Val Loss")
     
     ax2.plot(df_p["epoch"], df_p["train_loss"], color=C_VERMILLION, linestyle="--", linewidth=1.5, label="U-Net++ Train Loss")
-    ax2.plot(df_p["epoch"], df_p["val_loss"], color=C_VERMILLION, linewidth=2.0, label="U-Net++ Val Loss (Early Plateau)")
+    ax2.plot(df_p["epoch"], df_p["val_loss"], color=C_VERMILLION, linewidth=2.0, label="U-Net++ Val Loss")
 
     best_p_loss = df_p.loc[df_p["epoch"] == best_p_ep, "val_loss"].values[0]
     ax2.axvline(best_p_ep, color=C_VERMILLION, linestyle=":", alpha=0.8)
@@ -321,7 +321,10 @@ def make_figure_2():
     ax2.grid(True, alpha=0.6)
     ax2.legend(loc="upper right", framealpha=0.9, fontsize=8)
 
-    plt.tight_layout()
+    plt.tight_layout(rect=[0, 0.04, 1, 1])
+    fig.text(0.5, 0.01, "*Note: U-Net++ early stop used val-Dice patience=15 under CosineAnnealingLR(T_max=60), i.e. at high LR.",
+             ha="center", fontsize=8, color="#555555", style="italic")
+    plt.subplots_adjust(bottom=0.12)
     out_path = os.path.join(OUT_DIR, "fig2_training_curves.png")
     fig.savefig(out_path, dpi=300)
     plt.close(fig)
@@ -397,10 +400,11 @@ def make_figure_3():
     for col_idx, h_text in enumerate(col_headers):
         axes[0, col_idx].set_title(h_text, fontsize=9.5, fontweight="bold", pad=8)
 
-    # Compact legend above Cols 1-2
-    fig.text(0.24, 0.965, "Legend: — Ground Truth (Cyan)  |  — U-Net Prediction (Magenta)",
-             ha="center", fontsize=8.5, fontweight="bold",
-             bbox=dict(boxstyle="round,pad=0.25", facecolor="#F8F9FA", edgecolor="#CCCCCC"))
+    # Legend above Cols 1-2 using mlines.Line2D handles
+    handle_gt = mlines.Line2D([], [], color="#00F0FF", lw=2, label="Ground Truth (Cyan)")
+    handle_pred = mlines.Line2D([], [], color="#FF0080", lw=2, label="U-Net Prediction (Magenta)")
+    fig.legend(handles=[handle_gt, handle_pred], loc="upper left", bbox_to_anchor=(0.08, 0.985),
+               ncol=2, framealpha=0.9, fontsize=8.5)
 
     for row_idx, stem in enumerate(stems):
         idx = stem_to_idx[str(stem)]
@@ -472,7 +476,9 @@ def make_figure_3():
     cb = fig.colorbar(im5, cax=cbar_ax)
     cb.set_label("Posterior Probability P(Scar | x)", fontsize=9, fontweight="bold")
 
-    plt.subplots_adjust(left=0.08, right=0.90, top=0.94, bottom=0.04, wspace=0.06, hspace=0.12)
+    fig.text(0.5, 0.01, "Case selection: Showcases diverse Fold-1 validation morphology (typical large niche, subtle small niche, elongated niche, and acoustic distractor artifact).",
+             ha="center", fontsize=8, color="#555555", style="italic")
+    plt.subplots_adjust(left=0.08, right=0.90, top=0.94, bottom=0.05, wspace=0.06, hspace=0.12)
     out_path = os.path.join(OUT_DIR, "fig3_arch_heatmaps.png")
     fig.savefig(out_path, dpi=300)
     plt.close(fig)
@@ -526,9 +532,9 @@ def make_figure_4():
     assert abs(ens_dice - 0.7681) < 1e-4 and ens_d_ci == [0.7185, 0.8112] and abs(ens_iou - 0.6578) < 1e-4 and ens_i_ci == [0.6083, 0.7027]
 
     models_labels = [
-        "F1 U-Net\n384",
-        "F1 DLV3+\n384",
-        "F1 U-Net++\n384",
+        "F1 U-Net\n(384²)",
+        "F1 DeepLabV3+\n(384²)",
+        "F1 U-Net++\n(384²)",
         "5-Fold Pooled\nOOF (N=418)",
         "Test 5-Fold\nMean* (N=83)",
         "Test 5-Fold\nEnsemble (N=83)"
@@ -575,26 +581,45 @@ def make_figure_4():
     x = np.arange(len(models_labels))
     width = 0.36
 
-    b1 = ax1.bar(x - width/2, dice_means, width, yerr=[dice_err_low, dice_err_high], capsize=4,
-                 color=C_BLUE, label="Mean Dice Score", edgecolor="#004c75", alpha=0.9, error_kw=dict(lw=1.2, capthick=1.2))
-    b2 = ax1.bar(x + width/2, iou_means, width, yerr=[iou_err_low, iou_err_high], capsize=4,
-                 color=C_ORANGE, label="Mean IoU Score", edgecolor="#b37700", alpha=0.9, error_kw=dict(lw=1.2, capthick=1.2))
+    b1 = ax1.bar(x - width/2, dice_means, width, color=C_BLUE, label="Mean Dice Score", edgecolor="#004c75", alpha=0.9)
+    b2 = ax1.bar(x + width/2, iou_means, width, color=C_ORANGE, label="Mean IoU Score", edgecolor="#b37700", alpha=0.9)
+
+    # Black error bars for Bootstrap CI (groups 0, 1, 2, 3, 5)
+    idx_ci = [0, 1, 2, 3, 5]
+    ax1.errorbar(x[idx_ci] - width/2, [dice_means[i] for i in idx_ci],
+                 yerr=[[dice_err_low[i] for i in idx_ci], [dice_err_high[i] for i in idx_ci]],
+                 fmt="none", ecolor="black", elinewidth=1.2, capsize=4, capthick=1.2)
+    ax1.errorbar(x[idx_ci] + width/2, [iou_means[i] for i in idx_ci],
+                 yerr=[[iou_err_low[i] for i in idx_ci], [iou_err_high[i] for i in idx_ci]],
+                 fmt="none", ecolor="black", elinewidth=1.2, capsize=4, capthick=1.2)
+
+    # Crimson error bars for Cross-Fold SD (group 4: Test 5-Fold Mean*)
+    idx_sd = [4]
+    ax1.errorbar(x[idx_sd] - width/2, [dice_means[i] for i in idx_sd],
+                 yerr=[[dice_err_low[i] for i in idx_sd], [dice_err_high[i] for i in idx_sd]],
+                 fmt="none", ecolor="#DC2626", elinewidth=1.2, capsize=4, capthick=1.2)
+    ax1.errorbar(x[idx_sd] + width/2, [iou_means[i] for i in idx_sd],
+                 yerr=[[iou_err_low[i] for i in idx_sd], [iou_err_high[i] for i in idx_sd]],
+                 fmt="none", ecolor="#DC2626", elinewidth=1.2, capsize=4, capthick=1.2)
 
     ax1.set_xticks(x)
     ax1.set_xticklabels(models_labels, fontsize=8)
     ax1.set_ylabel("Metric Score")
     ax1.set_title("(a) Performance Across Models, 5-Fold OOF & Locked Test Ensemble\n[Error Bars: 95% Cluster Bootstrap CIs / SD]", loc="left", pad=8)
-    ax1.set_ylim(0.50, 0.88)
+    ax1.set_ylim(0.0, 0.98)
     ax1.grid(True, axis="y", alpha=0.6)
-    ax1.legend(loc="upper left", framealpha=0.9, fontsize=8.5)
+
+    handle_ci = mlines.Line2D([], [], color="black", lw=1.5, label="Black = 95% Bootstrap CI")
+    handle_sd = mlines.Line2D([], [], color="#DC2626", lw=1.5, label="Crimson = ±1 Cross-Fold SD")
+    ax1.legend(handles=[b1, b2, handle_ci, handle_sd], loc="upper left", framealpha=0.9, fontsize=8)
 
     # Footnote for Test Mean SD
     ax1.text(0.5, -0.22, "* Error bars indicate 95% bootstrap CIs (groups 1–4, 6) or cross-fold standard deviation (group 5).",
              transform=ax1.transAxes, ha="center", fontsize=7.5, fontstyle="italic", color="#444444")
 
-    # Callout: Ensemble Gain
-    ax1.annotate("Ensemble Gain:\nDice = 0.7681\n(+0.0287 vs Fold Mean)",
-                 xy=(5 - width/2, 0.7681), xytext=(3.9, 0.815),
+    # Callout: Ensemble Gain placed at y = 0.87
+    ax1.annotate("Ensemble Gain:\nDice = 0.7681\n(+0.0287, Paired 95% CI:\n[0.0171, 0.0430])",
+                 xy=(5 - width/2, 0.7681), xytext=(3.6, 0.87),
                  arrowprops=dict(arrowstyle="->", color="#003366", lw=1.2), fontsize=7.5, fontweight="bold",
                  bbox=dict(boxstyle="round,pad=0.25", facecolor="#E6F2FF", edgecolor="#003366", alpha=0.95))
 
@@ -633,7 +658,7 @@ def make_figure_4():
     ax2.set_xticklabels(terciles, fontsize=8.5, fontweight="medium")
     ax2.set_ylabel("Dice Score")
     ax2.set_title("(b) Stratified Performance by Scar Size Terciles\n[Validation OOF vs. Locked Test Ensemble]", loc="left", pad=8)
-    ax2.set_ylim(0.55, 0.96)
+    ax2.set_ylim(0.0, 1.05)
     ax2.grid(True, axis="y", alpha=0.6)
     ax2.legend(loc="upper left", framealpha=0.9, fontsize=7.5)
 
@@ -802,6 +827,9 @@ def make_figure_5():
     cb = fig.colorbar(last_im_heat, cax=cbar_ax)
     cb.set_label("Ensemble Prob", fontsize=8, fontweight="bold")
 
+    fig.text(0.62, 0.01, "Case selection: Showcases distinct test percentiles (P90 large scar, median P50 scar, small scar, and bottom-border scar failure mode).",
+             ha="center", fontsize=8, color="#555555", style="italic")
+
     out_path = os.path.join(OUT_DIR, "fig5_test_results_panel.png")
     fig.savefig(out_path, dpi=300)
     plt.close(fig)
@@ -813,15 +841,15 @@ def make_figure_5():
 # =============================================================================
 def main():
     print("=" * 80)
-    print("GENERATING 5 PUBLICATION-GRADE IEEE 300-DPI FIGURES")
+    print("GENERATING PUBLICATION-GRADE IEEE 300-DPI FIGURES (1-4)")
     print("=" * 80)
     make_figure_1()
     make_figure_2()
     make_figure_3()
     make_figure_4()
-    make_figure_5()
+    # make_figure_5() is preserved as generated in Step 6B-2
     print("=" * 80)
-    print("ALL 5 FIGURES GENERATED SUCCESSFULLY.")
+    print("FIGURES 1-4 GENERATED SUCCESSFULLY.")
     print("=" * 80)
 
 

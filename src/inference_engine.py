@@ -19,12 +19,21 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
+# Cap maximum decompression pixels to prevent decompression bomb attacks
+Image.MAX_IMAGE_PIXELS = 20_000_000
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.colors import Normalize
 
 import torch
+# Set CPU thread cap safely
+try:
+    torch.set_num_threads(min(4, os.cpu_count() or 2))
+except RuntimeError:
+    pass
+
 import segmentation_models_pytorch as smp
 
 # Anchor base directory to project root
@@ -35,6 +44,7 @@ def preprocess_image(pil_img: Image.Image, size: int = 384) -> Tuple[torch.Tenso
     """
     Apply EXIF orientation correction, convert to RGB, and execute the exact
     zero-crop letterbox transform matching training and evaluation.
+    Downscales images exceeding 2048px along the maximum edge to prevent memory exhaustion.
 
     Returns:
         input_tensor: (1, 3, size, size) normalized float32 PyTorch tensor.
@@ -43,6 +53,16 @@ def preprocess_image(pil_img: Image.Image, size: int = 384) -> Tuple[torch.Tenso
     """
     # 1. EXIF orientation and RGB conversion (handles rotated scans, RGBA, and grayscale)
     img_corrected = ImageOps.exif_transpose(pil_img).convert("RGB")
+    raw_w, raw_h = img_corrected.size
+
+    downscaled_from = None
+    if max(raw_h, raw_w) > 2048:
+        scale_down = 2048.0 / float(max(raw_h, raw_w))
+        target_w = int(round(raw_w * scale_down))
+        target_h = int(round(raw_h * scale_down))
+        img_corrected = img_corrected.resize((target_w, target_h), Image.Resampling.LANCZOS)
+        downscaled_from = (raw_h, raw_w)
+
     rgb_orig_np = np.array(img_corrected, dtype=np.uint8)
     orig_h, orig_w = rgb_orig_np.shape[:2]
 
@@ -79,6 +99,7 @@ def preprocess_image(pil_img: Image.Image, size: int = 384) -> Tuple[torch.Tenso
     meta_dict = {
         "orig_h": orig_h,
         "orig_w": orig_w,
+        "downscaled_from": downscaled_from,
         "scale": scale,
         "new_h": new_h,
         "new_w": new_w,
@@ -115,8 +136,8 @@ class ModelRunner:
     and automatic memory reuse.
     """
 
-    def __init__(self, weights_dir: Optional[Path] = None):
-        self.weights_dir = weights_dir or (BASE_DIR / "deploy_weights")
+    def __init__(self, weights_dir: Optional[Any] = None):
+        self.weights_dir = Path(weights_dir) if weights_dir is not None else (BASE_DIR / "deploy_weights")
         if not self.weights_dir.exists():
             raise FileNotFoundError(f"Deploy weights directory not found: {self.weights_dir}")
 
@@ -165,6 +186,7 @@ class ModelRunner:
             latency_ms: Execution time in milliseconds.
         """
         input_tensor, rgb_orig_np, meta = preprocess_image(pil_img, size=384)
+        self.last_meta = meta
 
         t0 = time.perf_counter()
         with self._lock, torch.no_grad():
@@ -189,7 +211,12 @@ class ModelRunner:
         return rgb_orig_np, prob_384, prob_orig, latency_ms
 
 
-def compute_morphometrics(prob_384: np.ndarray, prob_orig: np.ndarray, threshold: float = 0.50) -> Dict[str, Any]:
+def compute_morphometrics(
+    prob_384: np.ndarray,
+    prob_orig: np.ndarray,
+    threshold: float = 0.50,
+    downscaled_from: Optional[Tuple[int, int]] = None
+) -> Dict[str, Any]:
     """
     Compute clinical defect morphometrics, bounding box geometry, confidence metrics,
     and scale-invariant scar size tercile classification.
@@ -216,6 +243,7 @@ def compute_morphometrics(prob_384: np.ndarray, prob_orig: np.ndarray, threshold
             "peak_prob": peak_prob,
             "num_components": 0,
             "touches_border": False,
+            "downscaled_from": downscaled_from,
         }
 
     area_pct_orig = float(100.0 * area_px_orig / (orig_h * orig_w))
@@ -240,10 +268,6 @@ def compute_morphometrics(prob_384: np.ndarray, prob_orig: np.ndarray, threshold
     mask_384 = (prob_384 >= threshold).astype(np.uint8)
     canvas_px = int(np.sum(mask_384 == 1))
     canvas_area_frac = float(canvas_px) / (384.0 * 384.0)
-
-    # Boundary interpolation fallback if canvas_px rounds to 0 while raw pixels exist
-    if canvas_area_frac == 0.0 and area_px_orig > 0:
-        canvas_area_frac = float(area_px_orig) / float(orig_h * orig_w)
     canvas_area_pct = canvas_area_frac * 100.0
 
     # Check if lesion touches raw image boundary
@@ -254,9 +278,10 @@ def compute_morphometrics(prob_384: np.ndarray, prob_orig: np.ndarray, threshold
         or mask_orig[:, -1].any()
     )
 
-    # Verified paper cutoffs from split_summary.txt:
-    # Small: < 0.2162% (0.002162), Medium: 0.2162%–0.4537%, Large: > 0.4537%
-    if canvas_area_frac < 0.002162:
+    # Strictly compute size tercile from canvas_area_frac (no fallback mixing raw coordinates)
+    if canvas_area_frac == 0.0:
+        size_tercile = "Sub-grid (<1 px at 384²)"
+    elif canvas_area_frac < 0.002162:
         size_tercile = "Small"
     elif canvas_area_frac <= 0.004537:
         size_tercile = "Medium"
@@ -278,6 +303,7 @@ def compute_morphometrics(prob_384: np.ndarray, prob_orig: np.ndarray, threshold
         "peak_prob": peak_prob,
         "num_components": num_components,
         "touches_border": touches_border,
+        "downscaled_from": downscaled_from,
     }
 
 
@@ -331,8 +357,8 @@ def render_heatmap(prob_orig: np.ndarray, cmap_name: str = "inferno") -> np.ndar
     """
     orig_h, orig_w = prob_orig.shape[:2]
     dpi = 120
-    fig_w = orig_w / dpi
-    fig_h = orig_h / dpi
+    fig_w = min(8.0, float(orig_w) / float(dpi))
+    fig_h = min(8.0, fig_w * float(orig_h) / float(orig_w))
 
     fig = plt.figure(figsize=(fig_w, fig_h), dpi=dpi, facecolor="#0B1220")
     ax = fig.add_axes([0, 0, 0.88, 1.0])

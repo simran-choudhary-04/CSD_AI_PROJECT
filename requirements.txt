@@ -1,9 +1,9 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
-torch
-torchvision
-streamlit
-segmentation-models-pytorch
-opencv-python-headless
-numpy
-pillow
-matplotlib
+torch==2.6.0+cpu
+torchvision==0.21.0+cpu
+segmentation-models-pytorch==0.6.0
+streamlit==1.67.0
+opencv-python-headless>=4.10.0,<5.0.0
+numpy==2.4.2
+pillow==12.3.0
+matplotlib==3.11.1
