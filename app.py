@@ -228,6 +228,8 @@ with st.sidebar:
 
     selected_img: Optional[Image.Image] = None
     input_identifier = ""
+    uploaded_file = None
+    demo_path = None
 
     if input_mode == "Illustrative Demo Cases":
         demo_choice = st.selectbox(
@@ -264,10 +266,10 @@ with st.sidebar:
         if uploaded_file is not None:
             try:
                 selected_img = Image.open(uploaded_file)
-                selected_img.load()
-                if (selected_img.width * selected_img.height) > Image.MAX_IMAGE_PIXELS:
+                if (selected_img.width * selected_img.height) > 20_000_000:
                     st.error("Invalid or oversized image (max ~20 MP).")
                     st.stop()
+                selected_img.load()
             except (Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, ValueError):
                 st.error("Invalid or oversized image (max ~20 MP).")
                 st.stop()
@@ -347,8 +349,13 @@ with tab_live:
         st.info("👈 Please select a demo scan or upload an ultrasound image from the sidebar to begin analysis.")
     else:
         # Cache inference output for immediate redrawing on visual control changes
-        img_bytes = selected_img.tobytes()
-        cache_key = (hashlib.md5(img_bytes).hexdigest(), mode_key, fold_choice)
+        if uploaded_file is not None:
+            raw_bytes = uploaded_file.getvalue()
+        elif demo_path is not None and demo_path.exists():
+            raw_bytes = demo_path.read_bytes()
+        else:
+            raw_bytes = selected_img.tobytes()
+        cache_key = (hashlib.md5(raw_bytes).hexdigest(), mode_key, fold_choice)
 
         if "last_inference" not in st.session_state or st.session_state["last_inference"].get("key") != cache_key:
             with st.spinner("Executing neural segmentation pipeline on CPU..."):

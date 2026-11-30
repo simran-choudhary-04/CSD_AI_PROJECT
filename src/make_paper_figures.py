@@ -153,9 +153,9 @@ def make_figure_1():
     for st, (cx, cy) in stem_centroids.items():
         ax_b.plot(cx, cy, marker="o", markersize=7, markeredgecolor="black", markeredgewidth=1.2, color=colors[st])
 
-    # Stem 393: cx ~ 0.0999, cy ~ 0.9152 -> text at (0.08, 0.80)
+    # Stem 393: cx ~ 0.0999, cy ~ 0.9152 -> text at (0.15, 0.79) shifted right away from y-axis
     c393_x, c393_y = stem_centroids[393]
-    ax_b.annotate(f"Stem 393\n(y={c393_y:.2f})", xy=(c393_x, c393_y), xytext=(0.08, 0.79),
+    ax_b.annotate(f"Stem 393\n(y={c393_y:.2f})", xy=(c393_x, c393_y), xytext=(0.15, 0.79),
                   ha="center", fontsize=7.5, color="white", fontweight="bold",
                   bbox=dict(boxstyle="round,pad=0.2", facecolor="black", alpha=0.75, edgecolor="none"),
                   arrowprops=dict(arrowstyle="->", color=colors[393], lw=1.2))
@@ -308,7 +308,7 @@ def make_figure_2():
 
     best_p_loss = df_p.loc[df_p["epoch"] == best_p_ep, "val_loss"].values[0]
     ax2.axvline(best_p_ep, color=C_VERMILLION, linestyle=":", alpha=0.8)
-    ax2.annotate("U-Net++ Best Checkpoint (Ep 17)\nVal Loss Plateaus -> Early Stop Ep 32",
+    ax2.annotate("U-Net++ best checkpoint (Ep 17);\nearly stop at Ep 32 (val-Dice patience = 15)",
                  xy=(best_p_ep, best_p_loss), xytext=(22, 0.46),
                  arrowprops=dict(arrowstyle="->", color=C_VERMILLION, lw=1.2), fontsize=8, fontweight="bold",
                  bbox=dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor=C_VERMILLION, alpha=0.92))
@@ -322,7 +322,7 @@ def make_figure_2():
     ax2.legend(loc="upper right", framealpha=0.9, fontsize=8)
 
     plt.tight_layout(rect=[0, 0.04, 1, 1])
-    fig.text(0.5, 0.01, "*Note: U-Net best.pt evaluates to 0.7533 under locked post-hoc evaluation (0.7534 logged during epoch-end training loop). U-Net++ early stop used val-Dice patience=15 under CosineAnnealingLR(T_max=60).",
+    fig.text(0.5, 0.01, "*Note: 0.7533 reflects post-hoc re-evaluation of best.pt on the validation fold (0.7534 logged in the epoch-end loop). U-Net++ early stop used val-Dice patience=15 under CosineAnnealingLR(T_max=60).",
              ha="center", fontsize=7.5, color="#555555", style="italic")
     plt.subplots_adjust(bottom=0.12)
     out_path = os.path.join(OUT_DIR, "fig2_training_curves.png")
@@ -605,18 +605,18 @@ def make_figure_4():
     ax1.set_xticks(x)
     ax1.set_xticklabels(models_labels, fontsize=8)
     ax1.set_ylabel("Metric Score")
-    ax1.set_title("(a) Performance Across Models, Validation-Selected CV & Locked Test Ensemble\n[Error Bars: 95% Cluster Bootstrap CIs / SD]", loc="center", pad=32)
+    ax1.set_title("(a) Performance Across Models, Validation-Selected CV & Locked Test Ensemble\n[Error Bars: 95% Cluster Bootstrap CIs / SD]", loc="center", pad=12)
     ax1.set_ylim(0.0, 0.98)
     ax1.grid(True, axis="y", alpha=0.6)
 
     handle_ci = mlines.Line2D([], [], color="black", lw=1.5, label="Black = 95% Bootstrap CI")
     handle_sd = mlines.Line2D([], [], color="#DC2626", lw=1.5, label="Crimson = ±1 Cross-Fold SD")
-    # Move legend above axes with ncol=2 so no bar or whisker is covered
-    ax1.legend(handles=[b1, b2, handle_ci, handle_sd], loc="lower center", bbox_to_anchor=(0.5, 1.02),
+    # Move legend below axes with ncol=2 so no bar or whisker is covered
+    ax1.legend(handles=[b1, b2, handle_ci, handle_sd], loc="upper center", bbox_to_anchor=(0.5, -0.22),
                ncol=2, framealpha=0.9, fontsize=7.5)
 
     # Footnote for Test Mean SD
-    ax1.text(0.5, -0.22, "* Error bars indicate 95% bootstrap CIs (groups 1–4, 6) or cross-fold standard deviation (group 5).",
+    ax1.text(0.5, -0.38, "* Error bars indicate 95% bootstrap CIs (bars 1–4 and 6) or cross-fold standard deviation (bar 5).",
              transform=ax1.transAxes, ha="center", fontsize=7.5, fontstyle="italic", color="#444444")
 
     # Callout: Ensemble Gain placed at y = 0.85 (clean open whitespace)
@@ -659,14 +659,14 @@ def make_figure_4():
     ax2.set_xticks(x_t)
     ax2.set_xticklabels(terciles, fontsize=8.5, fontweight="medium")
     ax2.set_ylabel("Dice Score")
-    ax2.set_title("(b) Stratified Performance by Scar Size Terciles\n[Validation-Selected CV vs. Locked Test Ensemble]", loc="center", pad=32)
+    ax2.set_title("(b) Stratified Performance by Scar Size Terciles\n[Validation-Selected CV vs. Locked Test Ensemble]", loc="center", pad=12)
     ax2.set_ylim(0.0, 1.05)
     ax2.grid(True, axis="y", alpha=0.6)
-    # Move legend above axes with ncol=2 so no bar or whisker is covered
-    ax2.legend(loc="lower center", bbox_to_anchor=(0.5, 1.02), ncol=2, framealpha=0.9, fontsize=7.5)
+    # Move legend below axes with ncol=2 so no bar or whisker is covered
+    ax2.legend(loc="upper center", bbox_to_anchor=(0.5, -0.22), ncol=2, framealpha=0.9, fontsize=7.5)
 
-    plt.tight_layout(rect=[0, 0.04, 1, 0.98])
-    plt.subplots_adjust(top=0.80, bottom=0.18)
+    plt.tight_layout(rect=[0, 0.05, 1, 0.98])
+    plt.subplots_adjust(top=0.90, bottom=0.26)
     out_path = os.path.join(OUT_DIR, "fig4_cv_and_terciles.png")
     fig.savefig(out_path, dpi=300)
     plt.close(fig)
